@@ -465,6 +465,7 @@ struct Extras {
     roundness_jitter: [f32; 2],
     speed_size: f32,
     speed_opacity: f32,
+    qalam_turn: f32,
     speed_spacing: f32,
     stabilization: f32,
     flip_x: bool,
@@ -579,6 +580,7 @@ impl Extras {
             roundness_jitter: [unit("roundness_jitter_y"), unit("roundness_jitter_x")],
             speed_size: both("speed_size"),
             speed_opacity: both("speed_opacity"),
+            qalam_turn: b.extra.get("prokhat_turn").copied().unwrap_or(1.0),
             speed_spacing: unit("speed_spacing"),
             stabilization: unit("stabilization"),
             flip_x: unit("flip_x") >= 0.5,
@@ -3646,7 +3648,7 @@ impl StrokeBuilder {
             let mut own = shape.rotation;
             // (a finger tells no way: its stamps turn as a pen's that doesn't, by the brush alone)
             if self.turned_by_pen() {
-                own += pen_turn(p.azimuth);
+                own += pen_turn(p.azimuth) * x.qalam_turn;
             }
             if let Some(from) = self.roll_from {
                 own += if self.roll_relative { p.roll - from } else { p.roll };

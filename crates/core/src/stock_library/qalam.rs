@@ -312,3 +312,100 @@ mod tests {
         }
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase")]
+struct StudioPen {
+    id: String, angle_deg: f32, aspect_ratio: f32, spacing_pct: f32,
+    streamline: f32, azimuth: f32, pressure_size_amount: f32, pressure_gamma: f32,
+    tilt_hairline_sensitivity: f32, velocity_ink_depletion: f32, flow: f32,
+    wet_edge: f32, paper_grain: f32, width: f32,
+}
+
+use crate::CanvasSession;
+const LIVE_SET: &str = "ProKhat Studio";
+const LIVE: &str = "Live Qalam";
+
+#[uniffi::export]
+impl CanvasSession {
+    /// Work on a dedicated slot. Never edit the selected library brush or a stock pen.
+    pub fn prokhat_apply_pen(&self, json: String) -> bool {
+        if json.len() > 4096 { return false; }
+        let Ok(p) = serde_json::from_str::<StudioPen>(&json) else { return false };
+        let cut = match p.id.as_str() {
+            "qalam_dry_bamboo" => Cut::Dry,
+            "qalam_thuluth" | "qalam_jali_thuluth" => Cut::Monumental,
+            "qalam_kufic_square" => Cut::Square,
+            "qalam_ruqah" | "qalam_tashkeel" => Cut::Swift,
+            "qalam_diwani" | "qalam_maghribi" => Cut::Flexible,
+            "qalam_nastaliq" => Cut::Fine,
+            _ => Cut::Reed,
+        };
+        let width = p.width.clamp(1., 256.);
+        let pen = Pen {name: LIVE, cut, angle:p.angle_deg.clamp(-180.,180.),
+            thickness:p.aspect_ratio.clamp(0.035,1.), width,
+            pressure:p.pressure_size_amount.clamp(0.,1.), smooth:p.streamline.clamp(0.,1.), tail:0.};
+        let mut b = make(pen, cut.source());
+        b.max_size = 320.;
+        b.spacing = (p.spacing_pct / 100.).clamp(0.005,0.12);
+        b.flow = p.flow.clamp(0.01,1.);
+        b.shape.follow_azimuth = p.azimuth > 0.;
+        b.extra.insert("prokhat_turn".into(), p.azimuth.clamp(0.,1.));
+        b.extra.insert("prokhat_live".into(),1.);
+        b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
+        b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
+        b.set_setting("wet_edges", p.wet_edge.clamp(0.,1.));
+        if p.paper_grain > 0. {
+            b.grain.image = Some(grain::FIBRE);
+            b.grain.scale = 86.;
+        }
+        b.grain.depth = p.paper_grain.clamp(0.,1.);
+        let gamma = p.pressure_gamma.clamp(0.2,4.);
+        b.size_curve = Curve::new(&(0..=8).map(|i| {
+            let x=i as f32/8.; Vec2::new(x,x.powf(gamma))
+        }).collect::<Vec<_>>());
+        let value = slider(&b,width);
+        b.sliders = [Some([value,1.]);3];
+        self.set_tool(crate::ToolKind::Paint);
+        let existing = self.shared.lock().library.iter().enumerate().find_map(|(s,set)| {
+            if set.name != LIVE_SET || set.plugin.is_some() {return None}
+            set.brushes.iter().position(|b| b.name == LIVE && b.extra.contains_key("prokhat_live"))
+                .map(|i|(s as u32,i as u32))
+        });
+        let (s,i) = existing.unwrap_or_else(|| {
+            let s = self.new_brush_set();
+            self.rename_brush_set(s,LIVE_SET.into());
+            (s,self.new_brush(s).unwrap_or(0))
+        });
+        {
+            let mut st = self.shared.lock();
+            let Some(slot) = st.library.get_mut(s as usize).and_then(|l|l.brushes.get_mut(i as usize)) else {return false};
+            *slot=b;
+        }
+        if !self.select_brush(s,i) {return false;}
+        self.set_brush_size(value);
+        self.set_brush_opacity(1.);
+        true
+    }
+
+    pub fn prokhat_width(&self, position: f32) -> f32 {
+        let st = self.shared.lock();
+        st.brush(st.tool).diameter(position.clamp(0.,1.)) * FILL
+    }
+}
+
+#[test]
+fn prokhat_slot_reuse() {
+    let s=CanvasSession::new(128,128);
+    let n=s.brush_library().len();
+    let payload=r#"{"id":"qalam_thuluth","width":42,"angleDeg":65,"aspectRatio":0.09,"spacingPct":1.4,"streamline":0.42,"azimuth":0,"pressureSizeAmount":0.16,"pressureGamma":0.95,"tiltHairlineSensitivity":0.35,"velocityInkDepletion":0.06,"flow":0.96,"wetEdge":0.14,"paperGrain":0.08}"#;
+    assert!(!s.prokhat_apply_pen("{}".into()));
+    for _ in 0..2 { assert!(s.prokhat_apply_pen(payload.into())); }
+    assert_eq!(s.brush_library().len(),n+1);
+    assert_eq!(s.current_brush().name,LIVE);
+    let saved=s.saved_brush_library();
+    let next=CanvasSession::new(128,128);
+    assert!(next.load_brush_library(saved));
+    assert!(next.prokhat_apply_pen(payload.into()));
+    assert_eq!(next.brush_library().len(),n+1);
+}

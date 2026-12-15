@@ -1,6 +1,8 @@
 name: ProKhat ARM64 test APK
 on:
   workflow_dispatch:
+  push:
+    branches: [studio-v9]
 
 permissions:
   contents: read
@@ -27,6 +29,10 @@ jobs:
       - name: Verify the original v9 sources
         working-directory: prokhat
         run: sha256sum --quiet --check SHA256SUMS
+      - uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: studio-test-v1
       - name: Prepare offscreen rendering
         run: |
           rustup toolchain install 1.99.0 --profile minimal
@@ -41,11 +47,16 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export QALAM_OUTPUT="$PWD/pens/Arabic-Calligraphy.brushset"
           vulkaninfo --summary
-          xvfb-run -a cargo test --locked -p procraft-core --lib -- stock_library:: i18n::brush_names:: --test-threads=1
+          xvfb-run -a cargo test --locked -p procraft-core --lib -- stock_library:: i18n::brush_names:: studio_grid:: prokhat:: --test-threads=1
           test -s "$QALAM_OUTPUT"
           cd pens
           unzip -t Arabic-Calligraphy.brushset
           sha256sum *.brushset > SHA256SUMS
+      - uses: actions/cache/save@v4
+        if: always() && !cancelled()
+        with:
+          path: target
+          key: studio-test-v1
       - uses: actions/upload-artifact@v6
         with:
           name: Arabic-Calligraphy-Brushes
@@ -54,7 +65,7 @@ jobs:
           retention-days: 90
 
   apk:
-    if: github.repository == '70hassan-hub/ProKhat'
+    if: github.repository == '70hassan-hub/ProKhat' && !startsWith(github.event.head_commit.message, 'Native checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:
@@ -70,6 +81,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: studio-apk-v1
       - name: Install ARM64 tools
         run: |
           set -eu
@@ -104,6 +119,11 @@ jobs:
             echo 'Unexpected or unresolved runtime dependency'
             exit 1
           fi
+      - uses: actions/cache/save@v4
+        if: always() && !cancelled()
+        with:
+          path: target
+          key: studio-apk-v1
       - name: Test the stylus mapping
         working-directory: android
         run: ./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*PenLeanTest' -Pprocraft.abis=arm64-v8a

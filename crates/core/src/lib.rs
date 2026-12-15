@@ -5312,3 +5312,16 @@ pub(crate) fn grain_start(seed: u32) -> [f32; 2] {
     let b = mix(a ^ 0x9e37_79b9);
     [(a >> 8) as f32 / (1 << 24) as f32, (b >> 8) as f32 / (1 << 24) as f32]
 }
+
+// ProKhat v9 modules use crate-relative imports. Keep the original files intact.
+#[allow(dead_code, unused_imports)]
+#[path = "../../../prokhat/v9/crates/logo-grid/src/lib.rs"]
+mod studio_grid;
+use studio_grid::{generate_geometry, snap_point, CircleGuide, LineSegment, LogoGridConfig, MAX_DIVISIONS, MIN_DIVISIONS, PHI};
+#[allow(dead_code)]
+#[path = "../../../prokhat/v9/crates/arabic-calligraphy-brushes/src/model.rs"]
+mod model;
+#[allow(dead_code)]
+#[path = "../../../prokhat/v9/crates/arabic-calligraphy-brushes/src/harakat.rs"]
+mod qalam_marks;
+mod prokhat;
