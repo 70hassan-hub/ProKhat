@@ -35,3 +35,86 @@ fn studio_export() {
     assert!(prokhat_mark_svg("fatha".into(), 32.).unwrap().contains("<svg"));
     assert!(prokhat_mark_svg("bad".into(), 32.).is_none());
 }
+
+use procraft_engine::geom::Vec2;
+
+pub(crate) struct Guide {
+    geometry: studio_grid::OverlayGeometry,
+    radius: f32,
+}
+
+// Project against the cached document-space vector paths. No JSON, geometry
+// construction or heap allocation inside the per-sample loop.
+pub(crate) fn snap(guides: &[Guide], p: Vec2) -> Vec2 {
+    if guides.is_empty() { return p; }
+    let mut best = p;
+    let mut distance = f32::INFINITY;
+    for guide in guides {
+        let g = &guide.geometry;
+        let mut candidate = |x: f32, y: f32| {
+            let d = (x-p.x).powi(2) + (y-p.y).powi(2);
+            if d < distance && d <= guide.radius.powi(2) {
+                distance = d;
+                best = Vec2::new(x,y);
+            }
+        };
+        let mut segment = |x: f32, y: f32, x2: f32, y2: f32| {
+            let (dx,dy) = (x2-x,y2-y);
+            let t = (((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy).max(1e-8)).clamp(0.,1.);
+            candidate(x+t*dx,y+t*dy);
+        };
+        for l in g.primary_lines.iter().chain(&g.accent_lines) {
+            segment(l.x1,l.y1,l.x2,l.y2);
+        }
+        for line in &g.polylines {
+            for pair in line.points.windows(2) {
+                segment(pair[0].0,pair[0].1,pair[1].0,pair[1].1);
+            }
+        }
+        for c in &g.circles {
+            let (dx,dy) = (p.x-c.cx,p.y-c.cy);
+            let r = dx.hypot(dy);
+            if r > 0.0001 {
+                candidate(c.cx+dx*c.radius/r,c.cy+dy*c.radius/r);
+            }
+        }
+    }
+    best
+}
+
+#[uniffi::export]
+impl crate::CanvasSession {
+    pub fn prokhat_set_guides(&self, json: String) {
+        let mut guides = Vec::new();
+        if !json.is_empty() && json.len() <= 1_048_576 {
+            if let Ok(stack) = studio_grid::OverlayStack::from_json(&json) {
+                for layer in stack.layers.iter().filter(|l| l.visible && l.snap_enabled).take(64) {
+                    guides.push(Guide {
+                        geometry: studio_grid::generate_layer_geometry(layer),
+                        radius: layer.snap_radius_px.clamp(0., 32.),
+                    });
+                }
+            }
+        }
+        self.shared.lock().studio_guides = guides;
+    }
+}
+
+#[test]
+fn near_segment_only() {
+    let mut g = studio_grid::OverlayGeometry::default();
+    g.primary_lines.push(studio_grid::LineSegment {x1:10., y1:4., x2:23., y2:4.});
+    let grid = [Guide {geometry:g, radius:3.}];
+    assert_eq!(snap(&grid,Vec2::new(15.,6.)).y,4.);
+    assert_eq!(snap(&grid,Vec2::new(32.,6.)).y,6.);
+    assert_eq!(snap(&[],Vec2::new(15.,6.)).y,6.);
+}
+
+#[test]
+fn grouped_and_sheet_export() {
+    let raw = r#"{"layers":[{"id":"one","name":"Ink & gold","visible":true,"locked":true,"snap_enabled":false,"snap_radius_px":10,"transform":{"center_x":160,"center_y":100,"width_px":160,"height_px":160,"rotation_deg":0},"style":{"opacity":0.4,"stroke_width_px":1,"color_rgba":[255,240,220,255],"accent_rgba":[220,80,45,255]},"kind":{"type":"logo_construction","divisions":12,"show_construction_circles":true,"show_golden_circle":false}}]}"#;
+    for sheet in [true,false] {
+        let svg = prokhat_grid_svg(raw.into(),320,200,sheet).unwrap();
+        assert!(svg.contains("<svg") && !svg.contains("Ink & gold"));
+    }
+}

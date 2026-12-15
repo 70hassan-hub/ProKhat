@@ -181,6 +181,14 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             )
             // the drawing guide is the canvas's: under every bar and panel
             GuideOverlay(vm)
+            vm.session?.let { session ->
+                androidx.compose.runtime.key(session) {
+                    com.prokhat.ui.ProKhatStudioHost(vm, session,
+                        !vm.barsHidden && vm.panel == Panel.NONE && !vm.studioOpen &&
+                        !vm.transforming && !vm.selecting && vm.cropRect == null && vm.adjustment == null &&
+                        !vm.guideEditing && !vm.lightingStudioOpen && !vm.editingLayout)
+                }
+            }
             if (vm.transforming) TransformOverlay(vm)
             if (vm.selecting) SelectionOverlay(vm, Pc.barShown)
             vm.picking?.let { pick ->

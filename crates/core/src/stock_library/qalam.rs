@@ -354,7 +354,7 @@ impl CanvasSession {
         b.extra.insert("prokhat_live".into(),1.);
         b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
         b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
-        b.set_setting("wet_edges", p.wet_edge.clamp(0.,1.));
+        b.set_setting("pressure_bleed", p.wet_edge.clamp(0.,1.));
         if p.paper_grain > 0. {
             b.grain.image = Some(grain::FIBRE);
             b.grain.scale = 86.;

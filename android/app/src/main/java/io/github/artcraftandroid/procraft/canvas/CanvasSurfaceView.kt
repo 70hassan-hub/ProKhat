@@ -19,6 +19,9 @@ import io.github.artcraftandroid.procraft.core.TouchCommand
 import io.github.artcraftandroid.procraft.core.TouchMove
 import io.github.artcraftandroid.procraft.core.TransformHandle
 import kotlin.math.atan2
+import kotlin.math.pow
+import com.prokhat.input.StylusAction
+import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.Adjustment
 
 /**
@@ -180,6 +183,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
      * Palms (as the screen names them, or contacts too big for a fingertip on a screen that says how
      * big a touch is): the shared touches never see them, and one that becomes one is taken back.
      */
+    private var guardUntilMs = 0L
     private val palms = mutableSetOf<Int>()
 
     /** When the last pointer landed on the canvas (event time, ms). */
@@ -191,6 +195,11 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
 
     /** Hands [e] to the shared touches and does what they ask. */
     private fun route(e: MotionEvent, s: CanvasSession) {
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            val tool = e.getToolType(e.actionIndex)
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)
+                guardUntilMs = e.eventTime + vm.studioPrefs.palmRejectionMs
+        }
         val out = when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex
@@ -206,7 +215,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
                 // what the shared touches still hold of a pointer this event no longer has down lost
                 // its lift on the way (one that landed on a bar can lift where the canvas never hears)
                 val lost = s.touchPointers((0 until e.pointerCount).map { e.getPointerId(it).toULong() })
-                held + lost + if (isPalm(e, i)) {
+                held + lost + if (isPalm(e, i) || (e.getToolType(i) == MotionEvent.TOOL_TYPE_FINGER && e.eventTime < guardUntilMs)) {
                     palms += e.getPointerId(i)
                     emptyList<TouchCommand>()
                 } else {
@@ -476,7 +485,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         if (vm.editingLayout) return true
         if (penButton(e)) return true
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> displayVote.input(true)
+            MotionEvent.ACTION_DOWN -> displayVote.input(vm.studioPrefs.lock144Hz)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> displayVote.input(false)
         }
         penStats.observe(e)
@@ -584,7 +593,19 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     }
 
     /** A side button went down with the pen at ([x], [y]); a fault in the core costs the press, not the app. */
+    private fun studioAction(action: StylusAction, at: Offset) {
+        when (action) {
+            StylusAction.TOGGLE_ERASER -> vm.select(if (vm.tool == ToolKind.ERASE) ToolKind.PAINT else ToolKind.ERASE)
+            StylusAction.OPEN_QUICK_MENU -> vm.toggleQuickMenu(at)
+            StylusAction.TOGGLE_HARAKAT_QALAM -> vm.qalamShortcut?.invoke()
+        }
+    }
+
     private fun penPressed(s: CanvasSession, second: Boolean, x: Float, y: Float) = penFault {
+        if (second && vm.qalamShortcut != null) {
+            studioAction(vm.studioPrefs.secondaryAction, Offset(x, y))
+            return@penFault
+        }
         // as they are now: nothing has told the session if no touch has come since they were set
         s.setTouchSettings(vm.touchSettings())
         obey(s.touchPenButton(second, x, y))
@@ -620,6 +641,10 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
                 PenKeyAction.PRESSED -> if (penButtons.key(button, down = true).first != 0) penPressed(s, second, at.x, at.y)
                 PenKeyAction.LET_GO -> if (penButtons.key(button, down = false).second != 0) penLetGo(s, second)
                 PenKeyAction.DOUBLE_TAPPED -> penFault {
+                    if (vm.qalamShortcut != null) {
+                        studioAction(vm.studioPrefs.doubleTapAction, at)
+                        return@penFault
+                    }
                     s.setTouchSettings(vm.touchSettings())
                     obey(s.touchPenDoubleTap(PenPreferred.SWITCH_ERASER, at.x, at.y))
                     vm.penButtonDone()
@@ -763,7 +788,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         // not over the bars or an open panel, where the gaps between their buttons and rows come
         // here and the buttons don't: it came and went as the pen crossed them, drawn under them
         val over = vm.overInterface(at)
-        if (over) vm.showCursor(null) else if (painting()) vm.showCursor(at, hovering = true, pen = hoverPen, height = height)
+        if (over || !vm.studioPrefs.showHoverCursor) vm.showCursor(null) else if (painting()) vm.showCursor(at, hovering = true, pen = hoverPen, height = height)
         selectHovers(at.takeUnless { over })
         // and Liquify's ring where the pen hovers
         if (vm.adjustment == Adjustment.LIQUIFY) vm.showLiquifyRing(at.takeUnless { over })
@@ -839,7 +864,12 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     }
 
     /** The pointer's samples in this event: the batched ones since the last event, then the latest. */
-    private fun samples(e: MotionEvent, i: Int): List<PenSample> = penSamples(e, i)
+    private fun samples(e: MotionEvent, i: Int): List<PenSample> {
+        val batch = penSamples(e, i)
+        val gamma = vm.studioPrefs.pressureGamma
+        if (gamma == 1f || e.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS) return batch
+        return batch.map { it.copy(pressure = it.pressure.pow(gamma)) }
+    }
 
     private companion object {
         const val TAG = "ProCraft"

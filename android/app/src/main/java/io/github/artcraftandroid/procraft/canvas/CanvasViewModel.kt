@@ -4679,7 +4679,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The gesture settings as the canvas's touches (in the shared core) take them. */
     fun touchSettings(): io.github.artcraftandroid.procraft.core.TouchSettings =
-        tabletTouchSettings(gestures.touchSettings(rapidUndoDelay * 1000.0), penButtonActions, penButtonPlugins.map { it?.takeIf(penActionKeys::contains) })
+        tabletTouchSettings(gestures.touchSettings(rapidUndoDelay * 1000.0), penButtonActions, penButtonPlugins.map { it?.takeIf(penActionKeys::contains) }).let {
+            if (studioPrefs.stylusOnlyDraw) it.copy(fingerPaint = false, oneFingerPan = true, modelFingerPaint = false) else it
+        }
 
     /** The middle of the screen (window pixels), for menus a button opens. */
     var screenCentre = Offset(800f, 1280f)
@@ -4885,6 +4887,19 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         failureWatch.poke()
         // a canvas the device's graphics can't draw says so (one opened from its cell, by the zoom)
         if (galleryZoom == null) viewModelScope.launch { awaitCanvasDrawn() }
+    }
+
+    var studioPrefs by mutableStateOf(com.prokhat.store.ProKhatPrefsStore(getApplication<Application>()).loadMPencilPrefs())
+    var qalamShortcut: (() -> Unit)? = null
+
+    fun applyStudioQalam(json: String): Boolean {
+        val s = session ?: return false
+        select(ToolKind.PAINT)
+        if (!s.prokhatApplyPen(json)) return false
+        libraryChanged()
+        shownSet = s.currentBrush().set.toInt()
+        keepChoices(s)
+        return true
     }
 
     fun select(tool: ToolKind) {

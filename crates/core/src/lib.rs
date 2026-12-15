@@ -793,6 +793,7 @@ pub(crate) fn nearest_quarter_turns(angle: f32) -> Option<u8> {
 }
 
 pub(crate) struct State {
+    studio_guides: Vec<prokhat::Guide>,
     pub(crate) doc: Document,
     /// Fitted once the window's size is known.
     pub(crate) view: Option<View>,
@@ -1892,7 +1893,7 @@ impl State {
             .map(|s| {
                 let (x, y) = self.hooks.as_ref().map_or((s.x, s.y), |hooks| hooks.position(s.x, s.y));
                 Sample {
-                    pos: inv.apply(Vec2::new(x, y)),
+                    pos: prokhat::snap(&self.studio_guides, inv.apply(Vec2::new(x, y))),
                     pressure: s.pressure,
                     tilt: s.tilt,
                     azimuth: s.orientation,
@@ -3360,6 +3361,7 @@ impl CanvasSession {
             [(1, 0), (3, 0), (2, 0)].map(|origin| brush_library::place_of(&shelf, origin));
         let painted_on = doc.current().0;
         let state = State {
+            studio_guides: Vec::new(),
             doc,
             view: None,
             view_motion: None,
@@ -5315,7 +5317,6 @@ pub(crate) fn grain_start(seed: u32) -> [f32; 2] {
 
 // ProKhat v9 modules use crate-relative imports. Keep the original files intact.
 #[allow(dead_code, unused_imports)]
-#[path = "../../../prokhat/v9/crates/logo-grid/src/lib.rs"]
 mod studio_grid;
 use studio_grid::{generate_geometry, snap_point, CircleGuide, LineSegment, LogoGridConfig, MAX_DIVISIONS, MIN_DIVISIONS, PHI};
 #[allow(dead_code)]

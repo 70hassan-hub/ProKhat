@@ -1,0 +1,776 @@
+package com.prokhat.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
+
+enum class QalamAngleMode(val label: String) {
+    FIXED_QATTAH("Fixed Qattah"),
+    AZIMUTH_BLENDED("Blended Azimuth"),
+    AZIMUTH_FOLLOW("Full Azimuth")
+}
+
+data class ArabicCalligraphyBrushUi(
+    val id: String,
+    val nameEn: String,
+    val nameAr: String,
+    val description: String,
+    val isFactoryDefault: Boolean,
+    val factoryId: String?,
+    val angleDeg: Float,
+    val aspectRatio: Float,
+    val spacingPct: Float,
+    val streamline: Float,
+    val angleMode: QalamAngleMode,
+    val azimuthBlendWeight: Float = 0.18f,
+    val pressureSizeAmount: Float,
+    val pressureGamma: Float,
+    val tiltHairlineSensitivity: Float,
+    val velocityInkDepletion: Float,
+    val flow: Float,
+    val wetEdge: Float,
+    val paperGrain: Float,
+    val defaultSizePx: Float
+) {
+    fun settingsMatch(other: ArabicCalligraphyBrushUi): Boolean =
+        angleDeg == other.angleDeg &&
+            aspectRatio == other.aspectRatio &&
+            spacingPct == other.spacingPct &&
+            streamline == other.streamline &&
+            angleMode == other.angleMode &&
+            azimuthBlendWeight == other.azimuthBlendWeight &&
+            pressureSizeAmount == other.pressureSizeAmount &&
+            pressureGamma == other.pressureGamma &&
+            tiltHairlineSensitivity == other.tiltHairlineSensitivity &&
+            velocityInkDepletion == other.velocityInkDepletion &&
+            flow == other.flow &&
+            wetEdge == other.wetEdge &&
+            paperGrain == other.paperGrain &&
+            defaultSizePx == other.defaultSizePx
+}
+
+data class CalligraphyBrushSetUi(
+    val id: String,
+    val nameEn: String,
+    val nameAr: String,
+    val isFactoryDefault: Boolean,
+    val brushes: List<ArabicCalligraphyBrushUi>
+)
+
+
+/** Immutable factory defaults mirroring `crates/arabic-calligraphy-brushes/src/defaults.rs`. */
+fun factoryDefaultArabicBrushes(): List<ArabicCalligraphyBrushUi> = listOf(
+    ArabicCalligraphyBrushUi("qalam_thuluth", "Thuluth Qalam", "قلم الثلث", "65° classical reed with crisp edges & corner-tilt hairlines", true, "qalam_thuluth", 65f, 0.09f, 1.4f, 0.42f, QalamAngleMode.FIXED_QATTAH, 0f, 0.16f, 0.95f, 0.35f, 0.06f, 0.96f, 0.14f, 0.08f, 42f),
+    ArabicCalligraphyBrushUi("qalam_jali_thuluth", "Jali Thuluth Bamboo", "قلم الثلث الجلي (قصب)", "Monumental 64° bamboo qalam with pressure bleed", true, "qalam_jali_thuluth", 64f, 0.08f, 1.5f, 0.48f, QalamAngleMode.AZIMUTH_BLENDED, 0.12f, 0.18f, 1.00f, 0.30f, 0.12f, 0.94f, 0.24f, 0.14f, 78f),
+    ArabicCalligraphyBrushUi("qalam_naskh", "Naskh Handam", "قلم النسخ (هندام)", "63° manuscript & poetry nib with ultra-tight spacing", true, "qalam_naskh", 63f, 0.11f, 1.2f, 0.34f, QalamAngleMode.FIXED_QATTAH, 0f, 0.10f, 0.92f, 0.28f, 0.03f, 0.98f, 0.08f, 0.05f, 22f),
+    ArabicCalligraphyBrushUi("qalam_ruqah", "Ruq'ah Reed", "قلم الرقعة", "60° compact, snappy reed with minimal lag", true, "qalam_ruqah", 60f, 0.14f, 1.4f, 0.22f, QalamAngleMode.FIXED_QATTAH, 0f, 0.08f, 1.05f, 0.20f, 0.04f, 0.98f, 0.06f, 0.06f, 26f),
+    ArabicCalligraphyBrushUi("qalam_diwani", "Diwani Classic", "قلم الديواني", "Steep 70° sweeping reed with smooth curve streamline", true, "qalam_diwani", 70f, 0.08f, 1.2f, 0.55f, QalamAngleMode.AZIMUTH_BLENDED, 0.18f, 0.24f, 0.88f, 0.42f, 0.05f, 0.97f, 0.12f, 0.06f, 34f),
+    ArabicCalligraphyBrushUi("qalam_diwani_jali", "Diwani Jali Precision", "قلم الديواني الجلي", "Razor 72° fine-edge reed for dense interlaced compositions", true, "qalam_diwani_jali", 72f, 0.07f, 1.1f, 0.52f, QalamAngleMode.FIXED_QATTAH, 0f, 0.20f, 0.90f, 0.45f, 0.03f, 0.98f, 0.10f, 0.04f, 26f),
+    ArabicCalligraphyBrushUi("qalam_nastaliq", "Nastaliq / Farsi Qalam", "قلم النستعليق (الفارسي)", "71° high-contrast bevel with pronounced corner-lift hairlines", true, "qalam_nastaliq", 71f, 0.075f, 1.2f, 0.46f, QalamAngleMode.AZIMUTH_BLENDED, 0.22f, 0.26f, 0.86f, 0.48f, 0.07f, 0.96f, 0.16f, 0.08f, 38f),
+    ArabicCalligraphyBrushUi("qalam_kufic_mushafi", "Kufic Mushafi", "قلم الكوفي المصحفي", "52° bold architectural reed for parchment Kufic", true, "qalam_kufic_mushafi", 52f, 0.16f, 1.4f, 0.60f, QalamAngleMode.FIXED_QATTAH, 0f, 0.06f, 1.00f, 0.15f, 0.04f, 0.99f, 0.12f, 0.10f, 44f),
+    ArabicCalligraphyBrushUi("qalam_kufic_square", "Kufic Square / Geometric", "قلم الكوفي المربع", "Zero-variance 45° geometric nib for grid-aligned Kufic", true, "qalam_kufic_square", 45f, 0.18f, 1.3f, 0.65f, QalamAngleMode.FIXED_QATTAH, 0f, 0.00f, 1.00f, 0.00f, 0.00f, 1.00f, 0.00f, 0.00f, 48f),
+    ArabicCalligraphyBrushUi("qalam_maghribi", "Maghribi Rounded Nib", "قلم الخط المغربي", "58° rounded-point Andalusi reed for fluid loops", true, "qalam_maghribi", 58f, 0.48f, 1.6f, 0.44f, QalamAngleMode.FIXED_QATTAH, 0f, 0.22f, 0.92f, 0.18f, 0.04f, 0.97f, 0.15f, 0.08f, 26f),
+    ArabicCalligraphyBrushUi("qalam_tashkeel", "Tashkeel & Nuqta Nib", "قلم التشكيل والنقاط", "Fine 64° micro-bevel for harakat diacritics & diamond nuqta dots", true, "qalam_tashkeel", 64f, 0.12f, 1.2f, 0.28f, QalamAngleMode.FIXED_QATTAH, 0f, 0.14f, 0.90f, 0.30f, 0.00f, 0.98f, 0.06f, 0.03f, 10f),
+    ArabicCalligraphyBrushUi("qalam_dry_bamboo", "Dry Bamboo Flourish", "قلم القصب الجاف (فني)", "66° split-bamboo nib with velocity dry-ink break & ahar grain", true, "qalam_dry_bamboo", 66f, 0.09f, 1.8f, 0.36f, QalamAngleMode.AZIMUTH_BLENDED, 0.28f, 0.30f, 0.95f, 0.40f, 0.42f, 0.88f, 0.20f, 0.38f, 84f)
+)
+
+fun defaultCalligraphyBrushSets(): List<CalligraphyBrushSetUi> = listOf(
+    CalligraphyBrushSetUi(
+        id = FACTORY_ARABIC_SET_ID,
+        nameEn = "Arabic Calligraphy",
+        nameAr = "الخط العربي",
+        isFactoryDefault = true,
+        brushes = factoryDefaultArabicBrushes()
+    )
+)
+
+fun isBrushModifiedFromFactory(brush: ArabicCalligraphyBrushUi): Boolean {
+    val fid = brush.factoryId ?: return false
+    val pristine = factoryDefaultArabicBrushes().firstOrNull { it.factoryId == fid } ?: return false
+    return !brush.settingsMatch(pristine)
+}
+
+/**
+ * Three-pane MatePad Pro 13.2 Brush Library & Arabic Calligraphy Brush Studio:
+ *   - Pane 1: Brush Sets (Default Arabic Calligraphy + Create/Delete Custom Sets + Reset All Defaults)
+ *   - Pane 2: Brushes in active set (bilingual names, angle badges, Duplicate / Reset / Delete actions)
+ *   - Pane 3: Live Qalam Drawing Test Pad & full parameter customizer
+ */
+@Composable
+fun ArabicCalligraphyBrushStudioScreen(
+    sets: List<CalligraphyBrushSetUi>,
+    activeBrushId: String?,
+    onSetsChange: (List<CalligraphyBrushSetUi>) -> Unit,
+    onSelectActiveBrush: (ArabicCalligraphyBrushUi) -> Unit,
+    onExportSetPack: ((CalligraphyBrushSetUi) -> Unit)? = null,
+    onImportSetPack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var selectedSetId by remember { mutableStateOf(sets.firstOrNull { s -> s.brushes.any { it.id == activeBrushId } }?.id ?: sets.firstOrNull()?.id ?: FACTORY_ARABIC_SET_ID) }
+    val currentSet = sets.firstOrNull { it.id == selectedSetId } ?: sets.first()
+    var editingBrushId by remember(currentSet.id) {
+        mutableStateOf(
+            currentSet.brushes.firstOrNull { it.id == activeBrushId }?.id
+                ?: currentSet.brushes.firstOrNull()?.id
+        )
+    }
+    val editingBrush = currentSet.brushes.firstOrNull { it.id == editingBrushId }
+
+    var showNewSetDialog by remember { mutableStateOf(false) }
+    var showResetAllDialog by remember { mutableStateOf(false) }
+    var duplicateTargetPrompt by remember { mutableStateOf<ArabicCalligraphyBrushUi?>(null) }
+
+    fun updateBrushInCurrentSet(updated: ArabicCalligraphyBrushUi) {
+        onSetsChange(
+            sets.map { s ->
+                if (s.id != currentSet.id) s
+                else s.copy(brushes = s.brushes.map { if (it.id == updated.id) updated else it })
+            }
+        )
+        onSelectActiveBrush(updated)
+    }
+
+    fun duplicateBrushToSet(source: ArabicCalligraphyBrushUi, targetSetId: String) {
+        val copy = source.copy(
+            id = "custom_brush_${UUID.randomUUID().toString().take(8)}",
+            nameEn = "${source.nameEn} Copy",
+            nameAr = "${source.nameAr} (نسخة)",
+            isFactoryDefault = false,
+            factoryId = null
+        )
+        onSetsChange(
+            sets.map { s ->
+                if (s.id == targetSetId) s.copy(brushes = s.brushes + copy) else s
+            }
+        )
+        selectedSetId = targetSetId
+        editingBrushId = copy.id
+        onSelectActiveBrush(copy)
+    }
+
+    fun resetSingleDefaultBrush(brush: ArabicCalligraphyBrushUi) {
+        val fid = brush.factoryId ?: return
+        val pristine = factoryDefaultArabicBrushes().firstOrNull { it.factoryId == fid } ?: return
+        updateBrushInCurrentSet(pristine)
+    }
+
+    fun resetAllDefaultBrushes() {
+        val pristineList = factoryDefaultArabicBrushes()
+        onSetsChange(
+            sets.map { s ->
+                if (s.id != FACTORY_ARABIC_SET_ID) s
+                else {
+                    val userCopies = s.brushes.filter { !it.isFactoryDefault }
+                    s.copy(brushes = pristineList + userCopies)
+                }
+            }
+        )
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF14161B))
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // --- PANE 1: Brush Sets Rail ---
+        Surface(
+            modifier = Modifier.width(230.dp).fillMaxHeight(),
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1A1D26)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Brush Sets", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    FilledTonalButton(
+                        onClick = { showNewSetDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("+ New") }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(sets, key = { it.id }) { set ->
+                        val isSel = set.id == currentSet.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) Color(0xFF282E42) else Color.Transparent)
+                                .clickable {
+                                    selectedSetId = set.id
+                                    editingBrushId = set.brushes.firstOrNull()?.id
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = set.nameAr,
+                                    color = if (isSel) Color(0xFFF6EBD6) else Color.White,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${set.nameEn} (${set.brushes.size})",
+                                    color = Color(0xFF8C94A6),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!set.isFactoryDefault) {
+                                TextButton(
+                                    onClick = {
+                                        val remaining = sets.filterNot { it.id == set.id }
+                                        onSetsChange(remaining)
+                                        if (isSel) selectedSetId = FACTORY_ARABIC_SET_ID
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                ) { Text("×", color = Color(0xFFFF8888)) }
+                            }
+                        }
+                    }
+                }
+
+                if (onExportSetPack != null || onImportSetPack != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (onExportSetPack != null) {
+                            OutlinedButton(
+                                onClick = { onExportSetPack(currentSet) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Export", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (onImportSetPack != null) {
+                            OutlinedButton(
+                                onClick = onImportSetPack,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Import", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showResetAllDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset Default Set", color = Color(0xFFDF8856))
+                }
+            }
+        }
+
+        // --- PANE 2: Brushes in Selected Set ---
+        Surface(
+            modifier = Modifier.width(300.dp).fillMaxHeight(),
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1A1D26)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(currentSet.nameAr, color = Color(0xFFF6EBD6), fontWeight = FontWeight.SemiBold)
+                        Text(currentSet.nameEn, color = Color(0xFF8C94A6), style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (!currentSet.isFactoryDefault) {
+                        FilledTonalButton(
+                            onClick = {
+                                val blank = factoryDefaultArabicBrushes().first().copy(
+                                    id = "custom_brush_${UUID.randomUUID().toString().take(8)}",
+                                    nameEn = "Custom Qalam",
+                                    nameAr = "قلم مخصص",
+                                    isFactoryDefault = false,
+                                    factoryId = null
+                                )
+                                onSetsChange(sets.map { s ->
+                                    if (s.id == currentSet.id) s.copy(brushes = s.brushes + blank) else s
+                                })
+                                editingBrushId = blank.id
+                                onSelectActiveBrush(blank)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("+ Brush") }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(currentSet.brushes, key = { it.id }) { brush ->
+                        val isSel = brush.id == editingBrush?.id
+                        val modified = isBrushModifiedFromFactory(brush)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSel) Color(0xFF252B3D) else Color(0xFF13151C),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isSel) 1.5.dp else 0.dp,
+                                    color = if (isSel) Color(0xFFDF8856) else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    editingBrushId = brush.id
+                                    onSelectActiveBrush(brush)
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(brush.nameAr, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Text(brush.nameEn, color = Color(0xFF9AA2B4), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (modified) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFDF8856))
+                                            )
+                                        }
+                                        Text(
+                                            text = "${brush.angleDeg.roundToInt()}°",
+                                            color = Color(0xFFDF8856),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                QalamStrokePreviewRibbon(brush = brush, modifier = Modifier.fillMaxWidth().height(28.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = { duplicateTargetPrompt = brush },
+                                        contentPadding = PaddingValues(horizontal = 8.dp)
+                                    ) { Text("Duplicate") }
+
+                                    if (modified) {
+                                        TextButton(
+                                            onClick = { resetSingleDefaultBrush(brush) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) { Text("Reset", color = Color(0xFFDF8856)) }
+                                    }
+
+                                    if (!brush.isFactoryDefault) {
+                                        TextButton(
+                                            onClick = {
+                                                onSetsChange(sets.map { s ->
+                                                    if (s.id == currentSet.id)
+                                                        s.copy(brushes = s.brushes.filterNot { it.id == brush.id })
+                                                    else s
+                                                })
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) { Text("Delete", color = Color(0xFFFF8888)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- PANE 3: Live Qalam Studio & Customizer ---
+        Surface(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1A1D26)
+        ) {
+            if (editingBrush == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Select or duplicate a brush to customize", color = Color(0xFF8C94A6))
+                }
+            } else {
+                val modified = isBrushModifiedFromFactory(editingBrush)
+                Column(
+                    modifier = Modifier
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${editingBrush.nameAr} — ${editingBrush.nameEn}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFF6EBD6),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = editingBrush.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9AA2B4)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { duplicateTargetPrompt = editingBrush }) {
+                                Text("Duplicate")
+                            }
+                            if (editingBrush.isFactoryDefault) {
+                                Button(
+                                    onClick = { resetSingleDefaultBrush(editingBrush) },
+                                    enabled = modified
+                                ) {
+                                    Text(if (modified) "Reset Default" else "Factory Default")
+                                }
+                            }
+                        }
+                    }
+
+                    // Live interactive M-Pencil Qalam scratch pad
+                    LiveQalamTestPad(
+                        brush = editingBrush,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF10131C))
+                    )
+
+                    // Nib Geometry Section
+                    Text("Qalam Nib Geometry (قَطّة القلم)", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
+                    BrushParamSlider("Qattah Cut Angle", editingBrush.angleDeg, 0f..90f, "${editingBrush.angleDeg.roundToInt()}°") {
+                        updateBrushInCurrentSet(editingBrush.copy(angleDeg = it))
+                    }
+                    BrushParamSlider("Nib Thickness (Aspect Ratio)", editingBrush.aspectRatio, 0.05f..0.60f, String.format("%.2f", editingBrush.aspectRatio)) {
+                        updateBrushInCurrentSet(editingBrush.copy(aspectRatio = it))
+                    }
+                    BrushParamSlider("Default Nib Size", editingBrush.defaultSizePx, 4f..200f, "${editingBrush.defaultSizePx.roundToInt()} px") {
+                        updateBrushInCurrentSet(editingBrush.copy(defaultSizePx = it))
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QalamAngleMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = editingBrush.angleMode == mode,
+                                onClick = { updateBrushInCurrentSet(editingBrush.copy(angleMode = mode)) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFF2B303C))
+
+                    // Responsiveness & Dynamics Section
+                    Text("M-Pencil Responsiveness & Stabilization", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
+                    BrushParamSlider("Stroke Spacing", editingBrush.spacingPct, 0.8f..8.0f, String.format("%.1f%%", editingBrush.spacingPct)) {
+                        updateBrushInCurrentSet(editingBrush.copy(spacingPct = it))
+                    }
+                    BrushParamSlider("StreamLine Stabilization", editingBrush.streamline, 0f..1f, "${(editingBrush.streamline * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(streamline = it))
+                    }
+                    BrushParamSlider("Pressure Width Flex", editingBrush.pressureSizeAmount, 0f..0.75f, "${(editingBrush.pressureSizeAmount * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(pressureSizeAmount = it))
+                    }
+                    BrushParamSlider("Tilt Corner-Hairline Sensitivity", editingBrush.tiltHairlineSensitivity, 0f..1f, "${(editingBrush.tiltHairlineSensitivity * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(tiltHairlineSensitivity = it))
+                    }
+
+                    HorizontalDivider(color = Color(0xFF2B303C))
+
+                    // Ink & Ahar Paper Section
+                    Text("Ink Flow & Ahar Paper Physics", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
+                    BrushParamSlider("Ink Flow", editingBrush.flow, 0.30f..1.0f, "${(editingBrush.flow * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(flow = it))
+                    }
+                    BrushParamSlider("Pressure Bleed", editingBrush.wetEdge, 0f..0.60f, "${(editingBrush.wetEdge * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(wetEdge = it))
+                    }
+                    BrushParamSlider("Velocity Dry-Ink Break", editingBrush.velocityInkDepletion, 0f..0.75f, "${(editingBrush.velocityInkDepletion * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(velocityInkDepletion = it))
+                    }
+                    BrushParamSlider("Paper Grain", editingBrush.paperGrain, 0f..0.75f, "${(editingBrush.paperGrain * 100).roundToInt()}%") {
+                        updateBrushInCurrentSet(editingBrush.copy(paperGrain = it))
+                    }
+                }
+            }
+        }
+    }
+
+    // Dialog: Create New Custom Brush Set
+    if (showNewSetDialog) {
+        var nameEn by remember { mutableStateOf("") }
+        var nameAr by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewSetDialog = false },
+            title = { Text("Create Custom Brush Set") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = nameAr, onValueChange = { nameAr = it }, label = { Text("Arabic Name (اسم المجموعة)") }, singleLine = true)
+                    OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text("English Name") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (nameEn.isNotBlank() || nameAr.isNotBlank()) {
+                        val newSet = CalligraphyBrushSetUi(
+                            id = "custom_set_${UUID.randomUUID().toString().take(8)}",
+                            nameEn = nameEn.trim().ifEmpty { nameAr.trim() },
+                            nameAr = nameAr.trim().ifEmpty { nameEn.trim() },
+                            isFactoryDefault = false,
+                            brushes = emptyList()
+                        )
+                        onSetsChange(sets + newSet)
+                        selectedSetId = newSet.id
+                        showNewSetDialog = false
+                    }
+                }) { Text("Create Set") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewSetDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Dialog: Duplicate Brush into Current or Custom Set
+    duplicateTargetPrompt?.let { brushToDup ->
+        AlertDialog(
+            onDismissRequest = { duplicateTargetPrompt = null },
+            title = { Text("Duplicate \"${brushToDup.nameAr}\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose destination brush set:")
+                    sets.forEach { targetSet ->
+                        OutlinedButton(
+                            onClick = {
+                                duplicateBrushToSet(brushToDup, targetSet.id)
+                                duplicateTargetPrompt = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("${targetSet.nameAr} (${targetSet.nameEn})")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { duplicateTargetPrompt = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Dialog: Confirm Reset All Default Brushes
+    if (showResetAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetAllDialog = false },
+            title = { Text("Reset Default Arabic Brushes?") },
+            text = {
+                Text("Restores all 12 built-in Arabic Calligraphy brushes to their original factory settings. Your custom brush sets and duplicated brushes are kept safely intact.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    resetAllDefaultBrushes()
+                    showResetAllDialog = false
+                }) { Text("Reset Defaults") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAllDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+/** Draws a real-time calligraphic ribbon preview reflecting the brush's exact qattah angle & nib thickness. */
+@Composable
+private fun QalamStrokePreviewRibbon(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val steps = 72
+        val halfNib = (size.height * 0.36f).coerceIn(4f, 12f)
+        val angleRad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
+        val dx = cos(angleRad) * halfNib
+        val dy = -sin(angleRad) * halfNib
+        val thickness = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(1.5f)
+        val inkColor = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
+
+        for (i in 0..steps) {
+            val t = i / steps.toFloat()
+            val x = size.width * (0.06f + 0.88f * t)
+            val y = size.height * 0.5f + sin(t * Math.PI * 2.0).toFloat() * (size.height * 0.24f)
+            val taper = sin(t * Math.PI).toFloat().pow(0.35f)
+            val pDx = dx * taper
+            val pDy = dy * taper
+            drawLine(
+                color = inkColor,
+                start = Offset(x - pDx, y - pDy),
+                end = Offset(x + pDx, y + pDy),
+                strokeWidth = thickness,
+                cap = StrokeCap.Butt
+            )
+        }
+    }
+}
+
+/** Interactive test pad letting the calligrapher feel qattah angle, streamline, and nib ratio immediately. */
+@Composable
+private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
+    val strokes = remember(brush.id) { mutableStateListOf<List<Offset>>() }
+    var activeStroke by remember(brush.id) { mutableStateOf<List<Offset>>(emptyList()) }
+
+    Box(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(brush) {
+                    detectDragGestures(
+                        onDragStart = { offset -> activeStroke = listOf(offset) },
+                        onDrag = { change, _ ->
+                            val raw = change.position
+                            val prev = activeStroke.lastOrNull() ?: raw
+                            // Mirror the brush's streamline smoothing in the test pad
+                            val alpha = (1f - brush.streamline * 0.72f).coerceIn(0.18f, 1f)
+                            val smooth = Offset(
+                                prev.x + (raw.x - prev.x) * alpha,
+                                prev.y + (raw.y - prev.y) * alpha
+                            )
+                            activeStroke = activeStroke + smooth
+                        },
+                        onDragEnd = {
+                            if (activeStroke.isNotEmpty()) strokes.add(activeStroke)
+                            activeStroke = emptyList()
+                        }
+                    )
+                }
+        ) {
+            // Subtle writing baseline guide
+            drawLine(
+                color = Color(0xFF283044),
+                start = Offset(24f, size.height * 0.62f),
+                end = Offset(size.width - 24f, size.height * 0.62f),
+                strokeWidth = 1.5f
+            )
+
+            val halfNib = (brush.defaultSizePx * 0.36f).coerceIn(4f, 34f)
+            val rad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
+            val dx = cos(rad) * halfNib
+            val dy = -sin(rad) * halfNib
+            val strokeW = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(2f)
+            val ink = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
+
+            fun renderStroke(pts: List<Offset>) {
+                for (i in 0 until pts.size - 1) {
+                    val a = pts[i]
+                    val b = pts[i + 1]
+                    val dist = (b - a).getDistance()
+                    val subSteps = (dist / 1.8f).roundToInt().coerceAtLeast(1)
+                    for (s in 0..subSteps) {
+                        val f = s / subSteps.toFloat()
+                        val p = Offset(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
+                        drawLine(ink, Offset(p.x - dx, p.y - dy), Offset(p.x + dx, p.y + dy), strokeWidth = strokeW)
+                    }
+                }
+            }
+
+            strokes.forEach(::renderStroke)
+            renderStroke(activeStroke)
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Test Pad (${brush.angleDeg.roundToInt()}°)",
+                color = Color(0xFF6B748B),
+                style = MaterialTheme.typography.labelSmall
+            )
+            TextButton(
+                onClick = { strokes.clear() },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) { Text("Clear") }
+        }
+    }
+}
+
+@Composable
+private fun BrushParamSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onChange: (Float) -> Unit
+) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = Color(0xFFD5DAE5))
+            Text(valueText, color = Color(0xFF9AA2B4))
+        }
+        Slider(value = value, onValueChange = onChange, valueRange = range)
+    }
+}
