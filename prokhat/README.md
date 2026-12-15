@@ -4,10 +4,18 @@
 
 From this directory on Linux, verify the extracted files with `sha256sum --check SHA256SUMS`. The separate [Cargo workspace](Cargo.toml) lets contributors work on the four Rust packages with `cargo test --workspace --all-targets`. Dependency resolution and those tests still need validation.
 
-## Integration boundaries
+## Runtime boundaries
 
-- **Android** uses the full flavor at `android/app/src/full`. The application ID, English and Arabic launcher resources, icon and wide-color request are applied there or in the app Gradle file. Use the top-level Android project. The kit's PowerShell scripts and release workflow are archived with the original source.
-- **Painting** already includes the twelve stock Arabic calligraphy pens. Connect the kit's brush studio to the existing library before exposing its separate presets, so artists keep their custom brushes.
-- **Native bindings** use `crates/core` and `libprocraft_core.so`. The kit expects a separate `procraft-android` crate and `libprocraft_android.so`. Its JNI entry points and stroke queue require an adapter before enabling the Compose host.
-- **Artwork** already has an import path in the MatePad base. Check the v9 reader and writer against layered fixtures and confirm gallery compatibility before connecting them to the file picker.
-- **Studio UI** includes source for the grid overlays, lettering guides, paper backgrounds and M-Pencil settings. These panels are outside the Android build until their engine connections are ready.
+- The full Android flavor uses the existing Compose canvas. The [studio host](../android/app/src/main/java/com/prokhat/ui/ProKhatStudioHost.kt) provides document-relative guides, offline document pickers, and the dock. The canvas session owns strokes, the layer tree, history and the brush library. Grid stacks are reusable via named presets. Active guides and tracing marks are temporary workspace aids.
+- [Live Qalam](../crates/core/src/stock_library/qalam.rs) uses one managed brush slot. Applying a studio pen replaces that working pen. To retain variations, duplicate them in the studio. Studio set import and export use JSON. The normal brush library continues to handle brushset files.
+- [The UniFFI bridge](../crates/core/src/prokhat.rs) exports SVG and installs precomputed snap paths. The [grid module](../crates/core/src/studio_grid) adapts the v9 source and fixes a malformed quoted ID in a test. The Harakat definitions come from the preserved kit. The Android package uses libprocraft_core.so throughout.
+- The existing MatePad gallery reader handles artwork. The kit's separate JNI loader, gallery writer, plugin samples and packaging scripts are outside the runtime.
+- The M-Pencil screen asks for a supported refresh mode at or below 144 Hz. Check actual mode reports on the target tablet. Double-tap and secondary-button actions require matching input events. There is no synthetic barrel rotation or vendor pinch detection.
+
+## Device acceptance checklist
+
+1. With airplane mode enabled, open an artwork. Apply Thuluth, write successive strokes and dots, undo and redo. Change the nib angle and pressure curve and compare strokes. Confirm the stock pens still appear after restarting.
+2. Place Nuqta and Nastaliq guides on a non-square page. Unlock and transform a guide, then close its panel. Pan, rotate and zoom the page. Check the guide follows the paper, the pen paints underneath and toggling snap changes only nearby strokes.
+3. Place a Fatha, use its matched nib, draw over it and return to the original width. Clear the trace. Export a mark, the stack and a sheet to local storage. Open each SVG and verify page size and orientation.
+4. Duplicate a pen, export and re-import its set, restart and confirm the copy survives. Check that cancelling the picker and opening invalid JSON leave the original set intact.
+5. Test hover, palm contact, two-finger gestures, double-tap and secondary-button delivery. Capture actual refresh and frame times in a sustained drawing session. Repeat on a 70-layer test document and after a thermal cooldown.

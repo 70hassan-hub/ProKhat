@@ -15,7 +15,18 @@ The Android app starts from the [MatePad Beta 2 source](https://github.com/70has
 | Android tablet and M-Pencil support | [Android app](android/app) | Full flavor with offline manifest restrictions |
 | Painting and GPU rendering | [Rust engine](crates/engine), [GPU](crates/gpu), [core](crates/core) | MatePad source snapshot |
 | Arabic Calligraphy | [Pen definitions](crates/core/src/stock_library/qalam.rs), [brush guide](docs/stock-brushes.md) | Included in the stock library |
-| ProKhat v9 | [Complete kit](prokhat/v9), [integration notes](prokhat/README.md) | Source preserved. The new studio panels, grid tools and native bridges still need integration. |
+| ProKhat v9 | [Complete kit](prokhat/v9), [integration notes](prokhat/README.md) | Integrated studio, magnetic guides, Harakat and SVG through the main Rust library. |
+
+## Open the studio
+
+Open a canvas and tap **ProKhat · خط** at the bottom. In **Brushes**, choose a pen, try it in the pad and tap **Apply · تطبيق**. The native brush library will show the working pen as **ProKhat Studio → Live Qalam**. The twelve original stock pens remain available.
+
+افتح لوحة الرسم واضغط على **ProKhat · خط** أسفل الشاشة. من **الأقلام** اختر القلم وجرّبه، ثم اضغط **تطبيق**. من **الشبكات** اختر ميزان النقط أو خطوط التعليق، ومن **التشكيل** اختر الحركة وأضف دليلًا لتتبعها. أغلق لوحة الأدلة قبل الكتابة فوقها.
+
+- **Grids** lets you combine eleven guide types. Unlock a selected guide to position it. Close its panel to paint over the guide. Magnetic snapping is optional. Save a named preset for reuse or export an SVG grid or specification sheet.
+- **Harakat** offers sixteen guides with placement and execution notes. Tap **+ Trace Guide**, position it and close the panel. Use a matched nib for the mark. Tap the pen in the dock to switch back.
+- **M-Pencil** adjusts the pressure response, hover preview, palm guard and refresh preference. Pen shortcuts in the expanded dock depend on the events Android reports.
+- Tap a paper swatch to change the artwork background. Tap **×** to collapse the dock. Guides remain visible until hidden or cleared and stay separate from the artwork.
 
 ## Build the tablet app
 

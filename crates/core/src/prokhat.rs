@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The source kit is pinned under prokhat/v9. Expose its vector writers through
 //! the same UniFFI library as the canvas. No second JVM loader or session.
-use crate::{qalam_marks, studio_grid};
+use crate::{qalam_marks, studio_grid, CanvasSession};
 
 #[uniffi::export]
 pub fn prokhat_grid_svg(json: String, width: u32, height: u32, sheet: bool) -> Option<String> {
@@ -83,7 +83,7 @@ pub(crate) fn snap(guides: &[Guide], p: Vec2) -> Vec2 {
 }
 
 #[uniffi::export]
-impl crate::CanvasSession {
+impl CanvasSession {
     pub fn prokhat_set_guides(&self, json: String) {
         let mut guides = Vec::new();
         if !json.is_empty() && json.len() <= 1_048_576 {
