@@ -1,0 +1,309 @@
+package com.prokhat.store
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.prokhat.input.StylusAction
+import com.prokhat.ui.ArabicCalligraphyBrushUi
+import com.prokhat.ui.CalligraphyBrushSetUi
+import com.prokhat.ui.FACTORY_ARABIC_SET_ID
+import com.prokhat.ui.GridOverlayType
+import com.prokhat.ui.MPencilPrefs
+import com.prokhat.ui.QalamAngleMode
+import com.prokhat.ui.StackOverlayLayer
+import com.prokhat.ui.StackPresetEntry
+import com.prokhat.ui.defaultCalligraphyBrushSets
+import com.prokhat.ui.factoryDefaultArabicBrushes
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/**
+ * Complete offline zero-GMS persistence for ProKhat on HarmonyOS:
+ *  - Custom & modified Arabic Calligraphy brush sets (`filesDir/prokhat/brush_sets_ui.json`)
+ *  - Portable single-set `.prokhat-brushes.json` serializer/deserializer for SAF pack sharing
+ *  - Native Rust brush library path (`filesDir/prokhat/brushes.json`)
+ *  - Custom saved grid overlay stack presets (`filesDir/prokhat/grid_presets.json`)
+ *  - M-Pencil pressure gamma, palm guard, side gestures, Ahar paper ground, & RTL dock side
+ */
+class ProKhatPrefsStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences("prokhat_studio_prefs", Context.MODE_PRIVATE)
+    private val dataDir = File(context.filesDir, "prokhat").apply { mkdirs() }
+
+    val brushLibraryFilePath: String
+        get() = File(dataDir, "brushes.json").absolutePath
+
+    private val uiBrushSetsFile: File
+        get() = File(dataDir, "brush_sets_ui.json")
+
+    private val gridPresetsFile: File
+        get() = File(dataDir, "grid_presets.json")
+
+    fun loadMPencilPrefs(): MPencilPrefs = MPencilPrefs(
+        pressureGamma = prefs.getFloat("mpencil_gamma", 1.0f),
+        palmRejectionMs = prefs.getLong("mpencil_palm_ms", 250L),
+        stylusOnlyDraw = prefs.getBoolean("mpencil_stylus_only", true),
+        showHoverCursor = prefs.getBoolean("mpencil_hover", true),
+        lock144Hz = prefs.getBoolean("display_lock_144hz", true),
+        doubleTapAction = parseStylusAction(prefs.getString("mpencil_double_tap", null), StylusAction.TOGGLE_HARAKAT_QALAM),
+        secondaryAction = parseStylusAction(prefs.getString("mpencil_secondary", null), StylusAction.OPEN_QUICK_MENU)
+    )
+
+    fun saveMPencilPrefs(p: MPencilPrefs) {
+        prefs.edit()
+            .putFloat("mpencil_gamma", p.pressureGamma)
+            .putLong("mpencil_palm_ms", p.palmRejectionMs)
+            .putBoolean("mpencil_stylus_only", p.stylusOnlyDraw)
+            .putBoolean("mpencil_hover", p.showHoverCursor)
+            .putBoolean("display_lock_144hz", p.lock144Hz)
+            .putString("mpencil_double_tap", p.doubleTapAction.name)
+            .putString("mpencil_secondary", p.secondaryAction.name)
+            .apply()
+    }
+
+    fun loadPaperPresetId(): String = prefs.getString("canvas_paper_id", "ahar_ivory") ?: "ahar_ivory"
+
+    fun savePaperPresetId(id: String) {
+        prefs.edit().putString("canvas_paper_id", id).apply()
+    }
+
+    /** Defaults to `true` (left-docked drawers) to stay clear of a right-handed Arabic writer's palm. */
+    fun loadDockOnLeft(): Boolean = prefs.getBoolean("studio_dock_on_left", true)
+
+    fun saveDockOnLeft(dockOnLeft: Boolean) {
+        prefs.edit().putBoolean("studio_dock_on_left", dockOnLeft).apply()
+    }
+
+    // --- Arabic Calligraphy Brush Sets Persistence & Portable Pack Sharing ---
+
+    fun loadBrushSets(): List<CalligraphyBrushSetUi> {
+        if (!uiBrushSetsFile.exists()) return defaultCalligraphyBrushSets()
+        val parsed = runCatching {
+            val arr = JSONArray(uiBrushSetsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    decodeBrushSet(arr.getJSONObject(i))?.let(::add)
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        if (parsed.isEmpty()) return defaultCalligraphyBrushSets()
+        // Always ensure the built-in Arabic Calligraphy set exists
+        return if (parsed.any { it.id == FACTORY_ARABIC_SET_ID }) {
+            parsed
+        } else {
+            defaultCalligraphyBrushSets() + parsed
+        }
+    }
+
+    fun saveBrushSets(sets: List<CalligraphyBrushSetUi>) {
+        val arr = JSONArray()
+        sets.forEach { arr.put(encodeBrushSet(it)) }
+        val tmp = File(dataDir, "brush_sets_ui.json.tmp")
+        tmp.writeText(arr.toString(2), Charsets.UTF_8)
+        tmp.renameTo(uiBrushSetsFile)
+    }
+
+    fun exportBrushSetToJson(set: CalligraphyBrushSetUi): String =
+        encodeBrushSet(set).toString(2)
+
+    fun importBrushSetFromJson(rawJson: String): CalligraphyBrushSetUi? = runCatching {
+        val decoded = decodeBrushSet(JSONObject(rawJson)) ?: return@runCatching null
+        decoded.copy(
+            id = "custom_set_${UUID.randomUUID().toString().take(8)}",
+            isFactoryDefault = false,
+            brushes = decoded.brushes.map { b ->
+                b.copy(
+                    id = "custom_brush_${UUID.randomUUID().toString().take(8)}",
+                    isFactoryDefault = false,
+                    factoryId = null
+                )
+            }
+        )
+    }.getOrNull()
+
+    private fun encodeBrushSet(set: CalligraphyBrushSetUi): JSONObject = JSONObject().apply {
+        put("id", set.id)
+        put("nameEn", set.nameEn)
+        put("nameAr", set.nameAr)
+        put("isFactoryDefault", set.isFactoryDefault)
+        val bArr = JSONArray()
+        set.brushes.forEach { b ->
+            bArr.put(JSONObject().apply {
+                put("id", b.id)
+                put("nameEn", b.nameEn)
+                put("nameAr", b.nameAr)
+                put("description", b.description)
+                put("isFactoryDefault", b.isFactoryDefault)
+                put("factoryId", b.factoryId ?: JSONObject.NULL)
+                put("angleDeg", b.angleDeg.toDouble())
+                put("aspectRatio", b.aspectRatio.toDouble())
+                put("spacingPct", b.spacingPct.toDouble())
+                put("streamline", b.streamline.toDouble())
+                put("angleMode", b.angleMode.name)
+                put("azimuthBlendWeight", b.azimuthBlendWeight.toDouble())
+                put("pressureSizeAmount", b.pressureSizeAmount.toDouble())
+                put("pressureGamma", b.pressureGamma.toDouble())
+                put("tiltHairlineSensitivity", b.tiltHairlineSensitivity.toDouble())
+                put("velocityInkDepletion", b.velocityInkDepletion.toDouble())
+                put("flow", b.flow.toDouble())
+                put("wetEdge", b.wetEdge.toDouble())
+                put("paperGrain", b.paperGrain.toDouble())
+                put("defaultSizePx", b.defaultSizePx.toDouble())
+            })
+        }
+        put("brushes", bArr)
+    }
+
+    private fun decodeBrushSet(o: JSONObject): CalligraphyBrushSetUi? {
+        val id = o.optString("id", "").ifEmpty { return null }
+        val bJson = o.optJSONArray("brushes") ?: JSONArray()
+        val brushes = buildList {
+            for (i in 0 until bJson.length()) {
+                val b = bJson.getJSONObject(i)
+                val mode = runCatching { QalamAngleMode.valueOf(b.optString("angleMode", "FIXED_QATTAH")) }
+                    .getOrDefault(QalamAngleMode.FIXED_QATTAH)
+                val fidRaw = b.optString("factoryId", "")
+                add(
+                    ArabicCalligraphyBrushUi(
+                        id = b.optString("id", "brush_$i"),
+                        nameEn = b.optString("nameEn", "Qalam"),
+                        nameAr = b.optString("nameAr", "قلم"),
+                        description = b.optString("description", ""),
+                        isFactoryDefault = b.optBoolean("isFactoryDefault", false),
+                        factoryId = fidRaw.takeIf { it.isNotEmpty() && it != "null" },
+                        angleDeg = b.optDouble("angleDeg", 65.0).toFloat(),
+                        aspectRatio = b.optDouble("aspectRatio", 0.10).toFloat(),
+                        spacingPct = b.optDouble("spacingPct", 1.4).toFloat(),
+                        streamline = b.optDouble("streamline", 0.40).toFloat(),
+                        angleMode = mode,
+                        azimuthBlendWeight = b.optDouble("azimuthBlendWeight", 0.18).toFloat(),
+                        pressureSizeAmount = b.optDouble("pressureSizeAmount", 0.16).toFloat(),
+                        pressureGamma = b.optDouble("pressureGamma", 0.95).toFloat(),
+                        tiltHairlineSensitivity = b.optDouble("tiltHairlineSensitivity", 0.30).toFloat(),
+                        velocityInkDepletion = b.optDouble("velocityInkDepletion", 0.05).toFloat(),
+                        flow = b.optDouble("flow", 0.96).toFloat(),
+                        wetEdge = b.optDouble("wetEdge", 0.12).toFloat(),
+                        paperGrain = b.optDouble("paperGrain", 0.08).toFloat(),
+                        defaultSizePx = b.optDouble("defaultSizePx", 36.0).toFloat()
+                    )
+                )
+            }
+        }
+        return CalligraphyBrushSetUi(
+            id = id,
+            nameEn = o.optString("nameEn", "Custom Set"),
+            nameAr = o.optString("nameAr", "مجموعة مخصصة"),
+            isFactoryDefault = o.optBoolean("isFactoryDefault", id == FACTORY_ARABIC_SET_ID),
+            brushes = if (id == FACTORY_ARABIC_SET_ID && brushes.isEmpty()) factoryDefaultArabicBrushes() else brushes
+        )
+    }
+
+    // --- Custom Grid Overlay Stack Presets ---
+
+    fun saveCustomGridPresets(presets: List<StackPresetEntry>) {
+        val root = JSONArray()
+        for (preset in presets) {
+            val layerArr = JSONArray()
+            for (l in preset.layers) {
+                layerArr.put(encodeLayer(l))
+            }
+            root.put(JSONObject().apply {
+                put("name", preset.name)
+                put("layers", layerArr)
+            })
+        }
+        gridPresetsFile.writeText(root.toString(2), Charsets.UTF_8)
+    }
+
+    fun loadCustomGridPresets(): List<StackPresetEntry> {
+        if (!gridPresetsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(gridPresetsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val layersJson = obj.getJSONArray("layers")
+                    val layers = buildList {
+                        for (j in 0 until layersJson.length()) {
+                            decodeLayer(layersJson.getJSONObject(j))?.let(::add)
+                        }
+                    }
+                    if (layers.isNotEmpty()) {
+                        add(StackPresetEntry(obj.getString("name"), layers))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeLayer(l: StackOverlayLayer): JSONObject = JSONObject().apply {
+        put("id", l.id)
+        put("type", l.type.name)
+        put("name", l.name)
+        put("visible", l.visible)
+        put("locked", l.locked)
+        put("snapEnabled", l.snapEnabled)
+        put("centerX", l.centerXFraction.toDouble())
+        put("centerY", l.centerYFraction.toDouble())
+        put("width", l.widthFraction.toDouble())
+        put("height", l.heightFraction.toDouble())
+        put("rot", l.rotationDeg.toDouble())
+        put("opacity", l.opacity.toDouble())
+        put("strokeW", l.strokeWidthPx.toDouble())
+        put("lineColor", l.lineColor.toArgb())
+        put("accentColor", l.accentColor.toArgb())
+        put("logoDiv", l.logoDivisions)
+        put("showHarmonic", l.showHarmonicCircles)
+        put("showGolden", l.showGoldenCircle)
+        put("nuqtaPx", l.nuqtaPx.toDouble())
+        put("nuqtaAlif", l.nuqtaAlifCount)
+        put("nuqtaDesc", l.nuqtaDescenderCount)
+        put("nuqtaKursiSlope", l.nuqtaKursiSlopeDeg.toDouble())
+        put("harakatRatio", l.harakatQalamRatio.toDouble())
+        put("harakatSlant", l.harakatFathaSlantDeg.toDouble())
+        put("syncQalam", l.syncToActiveQalam)
+        put("lawhaMargin", l.lawhaMarginRatio.toDouble())
+        put("lawhaGap", l.lawhaJadwalGapPx.toDouble())
+        put("lawhaShamsa", l.lawhaShowShamsa)
+    }
+
+    private fun decodeLayer(o: JSONObject): StackOverlayLayer? {
+        val type = runCatching { GridOverlayType.valueOf(o.getString("type")) }.getOrNull() ?: return null
+        return StackOverlayLayer(
+            id = o.optString("id", "layer"),
+            type = type,
+            name = o.optString("name", type.title),
+            visible = o.optBoolean("visible", true),
+            locked = o.optBoolean("locked", true),
+            snapEnabled = o.optBoolean("snapEnabled", false),
+            centerXFraction = o.optDouble("centerX", 0.5).toFloat(),
+            centerYFraction = o.optDouble("centerY", 0.5).toFloat(),
+            widthFraction = o.optDouble("width", 0.85).toFloat(),
+            heightFraction = o.optDouble("height", 0.85).toFloat(),
+            rotationDeg = o.optDouble("rot", 0.0).toFloat(),
+            opacity = o.optDouble("opacity", 0.40).toFloat(),
+            strokeWidthPx = o.optDouble("strokeW", 2.0).toFloat(),
+            lineColor = Color(o.optInt("lineColor", 0xFFF6EBD6.toInt())),
+            accentColor = Color(o.optInt("accentColor", 0xFFDF8856.toInt())),
+            logoDivisions = o.optInt("logoDiv", 12),
+            showHarmonicCircles = o.optBoolean("showHarmonic", true),
+            showGoldenCircle = o.optBoolean("showGolden", true),
+            nuqtaPx = o.optDouble("nuqtaPx", 42.0).toFloat(),
+            nuqtaAlifCount = o.optInt("nuqtaAlif", 7),
+            nuqtaDescenderCount = o.optInt("nuqtaDesc", 3),
+            nuqtaKursiSlopeDeg = o.optDouble("nuqtaKursiSlope", 0.0).toFloat(),
+            harakatQalamRatio = o.optDouble("harakatRatio", 0.38).toFloat(),
+            harakatFathaSlantDeg = o.optDouble("harakatSlant", 38.0).toFloat(),
+            syncToActiveQalam = o.optBoolean("syncQalam", true),
+            lawhaMarginRatio = o.optDouble("lawhaMargin", 0.12).toFloat(),
+            lawhaJadwalGapPx = o.optDouble("lawhaGap", 18.0).toFloat(),
+            lawhaShowShamsa = o.optBoolean("lawhaShamsa", true)
+        )
+    }
+
+    private fun parseStylusAction(name: String?, fallback: StylusAction): StylusAction =
+        name?.let { runCatching { StylusAction.valueOf(it) }.getOrNull() } ?: fallback
+}

@@ -1,0 +1,16 @@
+[package]
+name = "procreate-import"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Streaming .procreate archive and tile importer for ProKhat"
+
+[dependencies]
+lz4_flex = "0.14"
+lzo = "0.1.4"
+plist = "1.10"
+thiserror = "2.0"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

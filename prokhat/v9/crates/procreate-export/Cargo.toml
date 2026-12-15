@@ -1,0 +1,15 @@
+[package]
+name = "procreate-export"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Writes iPad-compatible .procreate archives from ProKhat artworks"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+lz4_flex = "0.14"
+plist = "1.10"
+procreate-import = { path = "../procreate-import" }
+thiserror = "2.0"
+uuid = { version = "1.11", features = ["v4"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"] }

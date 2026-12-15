@@ -1,0 +1,30 @@
+[plugin]
+schema = 2
+id = "com.prokhat.matepad-ergonomics"
+name = "ProKhat MatePad Pro 13.2 Ergonomics & 144 Hz HUD"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+min_app_version = "0.0.9-beta"
+entry = "matepad_ergonomics.wasm"
+apps = ["procraft", "prokhat"]
+
+[permissions]
+read_frame_stats = true
+modify_interface_layout = true
+network = false
+filesystem = false
+
+[[panels]]
+id = "matepad_hud"
+title = "144 Hz Telemetry"
+default_dock = "top_right"
+compact = true
+
+[[commands]]
+id = "apply_matepad_3_2_preset"
+title = "Apply MatePad 13.2 (3:2) Ergonomics"
+description = "Sets 56 dp sidebar targets, landscape cutout clearance, and stylus-only palm guard."
+
+[[commands]]
+id = "toggle_telemetry_hud"
+title = "Toggle 144 Hz / GPU HUD"

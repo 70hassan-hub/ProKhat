@@ -1,0 +1,10 @@
+# The v9 crates can be tested independently of the Android engine lockfile.
+[workspace]
+resolver = "3"
+members = [
+    "v9/crates/arabic-calligraphy-brushes",
+    "v9/crates/logo-grid",
+    "v9/crates/procreate-import",
+    "v9/crates/procreate-export",
+]
+exclude = ["v9/plugins/matepad-ergonomics"]

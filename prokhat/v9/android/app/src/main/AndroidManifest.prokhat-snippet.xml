@@ -1,0 +1,26 @@
+<!-- Merge these blocks into android/app/src/main/AndroidManifest.xml for ProKhat -->
+
+<!-- 1. On <application>, ensure android:label="@string/app_name" (loads "ProKhat" / "برو خط") -->
+<!-- 2. On MainActivity <activity>, add android:colorMode="wideColorGamut" -->
+
+<!-- 3. Add this <intent-filter> inside MainActivity for .procreate "Open with ProKhat" support -->
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="content" />
+    <data android:scheme="file" />
+    <data android:mimeType="*/*" />
+    <data android:pathPattern=".*\\.procreate" />
+</intent-filter>
+
+<!-- 4. Add this <provider> inside <application> for .procreate Share Sheet export -->
+<provider
+    android:name="androidx.core.content.FileProvider"
+    android:authorities="${applicationId}.fileprovider"
+    android:exported="false"
+    android:grantUriPermissions="true">
+    <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+</provider>
