@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">برو خط</string>
+    <string name="prokhat_tagline">استوديو الخط العربي والتصميم الاحترافي</string>
+    <string name="prokhat_tab_brushes">الأقلام</string>
+    <string name="prokhat_tab_grids">الشبكات</string>
+    <string name="prokhat_tab_harakat">التشكيل</string>
+    <string name="prokhat_tab_mpencil">القلم الذكي</string>
+    <string name="prokhat_dock_flip">عكس الجهة</string>
+    <string name="prokhat_export_brush_pack">تصدير المجموعة</string>
+    <string name="prokhat_import_brush_pack">استيراد مجموعة</string>
+    <string name="prokhat_mode_main_qalam">القلم الأساسي</string>
+    <string name="prokhat_mode_harakat_qalam">قلم التشكيل</string>
+    <string name="prokhat_import_title">استيراد ملف بروكريت</string>
+    <string name="prokhat_export_svg">تصدير SVG</string>
+    <string name="prokhat_export_spec_sheet">تصدير لوحة المواصفات SVG</string>
+    <string name="prokhat_reset_defaults">استعادة الأقلام الافتراضية</string>
+    <string name="prokhat_duplicate_brush">نسخ القلم</string>
+    <string name="prokhat_new_brush_set">مجموعة جديدة</string>
+    <string name="prokhat_harakat_mode">قلم التشكيل</string>
+    <string name="prokhat_sync_qalam">مزامنة تلقائية مع عرض القلم</string>
+</resources>

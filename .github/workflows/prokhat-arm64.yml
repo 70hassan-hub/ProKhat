@@ -1,0 +1,147 @@
+name: ProKhat ARM64 test APK
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matepad-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qalam:
+    name: Test Arabic pens and export an optional brush set
+    if: github.repository == '70hassan-hub/ProKhat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the original v9 sources
+        working-directory: prokhat
+        run: sha256sum --quiet --check SHA256SUMS
+      - name: Prepare offscreen rendering
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup override set 1.99.0
+          # The runner can have the Mesa package without the Vulkan loader.
+          # Use the same software renderer as upstream's stock preview build.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools xvfb xauth
+          mkdir -p pens
+      - name: Test masks, strokes, pressure, updates, translated names and pack import
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export QALAM_OUTPUT="$PWD/pens/Arabic-Calligraphy.brushset"
+          vulkaninfo --summary
+          xvfb-run -a cargo test --locked -p procraft-core --lib -- stock_library:: i18n::brush_names:: --test-threads=1
+          test -s "$QALAM_OUTPUT"
+          cd pens
+          unzip -t Arabic-Calligraphy.brushset
+          sha256sum *.brushset > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Arabic-Calligraphy-Brushes
+          path: pens/
+          if-no-files-found: error
+          retention-days: 90
+
+  apk:
+    if: github.repository == '70hassan-hub/ProKhat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      NDK_VERSION: '29.0.14206865'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install ARM64 tools
+        run: |
+          set -eu
+          rustup toolchain install 1.99.0 --profile minimal --target aarch64-linux-android
+          rustup override set 1.99.0
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -f "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties" ]]; then
+            "$sdk" --install "ndk;$NDK_VERSION" </dev/null
+          fi
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" && ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
+            "$sdk" --install "platforms;android-37.0" </dev/null
+          fi
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$sdk" --install "build-tools;36.0.0" </dev/null
+          fi
+          ls "$ANDROID_HOME/platforms"
+          test -f "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Test artwork reader
+        run: |
+          cargo test --locked -p procraft-engine --lib native::
+          cargo test --locked -p procraft-engine --lib zip::
+      - name: Compile and check runtime dependencies
+        working-directory: android
+        run: |
+          set -eu
+          ./gradlew --no-daemon :app:assembleFullRelease -Pprocraft.abis=arm64-v8a
+          ./gradlew --no-daemon --console=plain :app:dependencies --configuration fullReleaseRuntimeClasspath -Pprocraft.abis=arm64-v8a > "$RUNNER_TEMP/deps.txt"
+          grep -q '^fullReleaseRuntimeClasspath' "$RUNNER_TEMP/deps.txt"
+          if grep -E 'com\.google\.(android\.gms|firebase|android\.play):| FAILED' "$RUNNER_TEMP/deps.txt"; then
+            echo 'Unexpected or unresolved runtime dependency'
+            exit 1
+          fi
+      - name: Test the stylus mapping
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*PenLeanTest' -Pprocraft.abis=arm64-v8a
+      - name: Verify APK and generate checksum
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=dist/ProKhat-MatePad-arm64-test.apk
+          cp android/app/build/outputs/apk/full/release/app-full-release.apk "$apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.prokhat.studio'" "$RUNNER_TEMP/badging.txt"
+          "$bt/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions.txt"
+          if grep -E 'android\.permission\.(INTERNET|MANAGE_EXTERNAL_STORAGE)' "$RUNNER_TEMP/permissions.txt"; then
+            exit 1
+          fi
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries.txt"
+          grep -Fx 'lib/arm64-v8a/libprocraft_core.so' "$RUNNER_TEMP/entries.txt"
+          test "$(awk -F/ '/^lib\/.*\.so$/ {print $2}' "$RUNNER_TEMP/entries.txt" | sort -u)" = arm64-v8a
+          unpack="$(mktemp -d)"
+          unzip -q "$apk" 'lib/*' -d "$unpack"
+          elf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in "$unpack"/lib/arm64-v8a/*.so; do
+            "$elf" -lW "$so" > "$RUNNER_TEMP/elf.txt"
+            grep -q ' LOAD ' "$RUNNER_TEMP/elf.txt"
+            for align in $(awk '$1 == "LOAD" {print $NF}' "$RUNNER_TEMP/elf.txt"); do
+              test "$((align))" -ge 16384
+            done
+          done
+          cd dist
+          sha256sum *.apk > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "Test signature only. Back up work before changing signing keys." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ProKhat-MatePad-arm64-test
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90

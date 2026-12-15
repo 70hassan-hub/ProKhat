@@ -196,7 +196,7 @@ android {
         create("full") {
             dimension = "edition"
             // Preserve the Kotlin/JNI namespace while coexisting with upstream installations.
-            applicationIdSuffix = ".matepad"
+            applicationId = "com.prokhat.studio"
             isDefault = true
         }
         create("pocket") {

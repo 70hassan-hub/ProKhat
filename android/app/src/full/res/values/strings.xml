@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">ProCraft MatePad</string>
+    <string name="app_name">ProKhat</string>
+    <string name="prokhat_tagline">Arabic Calligraphy &amp; Pro Studio</string>
+    <string name="prokhat_tab_brushes">Brushes</string>
+    <string name="prokhat_tab_grids">Grids</string>
+    <string name="prokhat_tab_harakat">Harakat</string>
+    <string name="prokhat_tab_mpencil">M-Pencil</string>
+    <string name="prokhat_dock_flip">Flip Dock</string>
+    <string name="prokhat_export_brush_pack">Export Pack</string>
+    <string name="prokhat_import_brush_pack">Import Pack</string>
+    <string name="prokhat_mode_main_qalam">Main Qalam</string>
+    <string name="prokhat_mode_harakat_qalam">Harakat Qalam</string>
+    <string name="prokhat_import_title">Import Procreate Artwork</string>
+    <string name="prokhat_export_svg">Export SVG</string>
+    <string name="prokhat_export_spec_sheet">Export Spec Sheet SVG</string>
+    <string name="prokhat_reset_defaults">Reset Default Set</string>
+    <string name="prokhat_duplicate_brush">Duplicate</string>
+    <string name="prokhat_new_brush_set">New Set</string>
+    <string name="prokhat_harakat_mode">Harakat Qalam</string>
+    <string name="prokhat_sync_qalam">Auto-Sync to Active Qalam</string>
 </resources>

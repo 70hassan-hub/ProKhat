@@ -4,4 +4,12 @@
     <!-- Offline tablet distribution. Imported plugins get no network capability. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
+    <application
+        android:icon="@mipmap/prokhat_launcher"
+        android:roundIcon="@mipmap/prokhat_launcher_round"
+        tools:replace="android:icon,android:roundIcon">
+        <activity
+            android:name=".MainActivity"
+            android:colorMode="wideColorGamut" />
+    </application>
 </manifest>
