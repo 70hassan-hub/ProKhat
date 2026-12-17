@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8–11 starting window. No extra splash activity or delay. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/prokhat_graphite" />
+    <item android:width="144dp" android:height="144dp" android:gravity="center">
+        <bitmap android:src="@drawable/procraft_mark" android:gravity="fill" android:filter="true" />
+    </item>
+</layer-list>

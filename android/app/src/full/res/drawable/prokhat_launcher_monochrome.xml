@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Themed launchers tint alpha. Match the approved silhouette and omit
+     the fine internal streaks that would disappear at launcher size. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31,60 C38,71 56,74 74,62 C61,67 45,64 39,54 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M68,25 L80,37 L53,64 L39,66 L41,52 Z" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1254" android:viewportHeight="1254">
+    <group android:scaleX="0.64" android:scaleY="0.64" android:pivotX="627" android:pivotY="627">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M518,222 L618,114 L706,201 L607,306 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M335,545 L463,350 C570,301 712,360 843,357 L761,511 C748,538 530,593 434,665 C354,724 361,829 460,866 C628,932 966,779 1145,453 C975,848 671,1116 388,1079 C206,1055 138,914 251,769 C365,627 550,500 608,459 C510,452 409,480 335,545 Z" />
+    </group>
 </vector>

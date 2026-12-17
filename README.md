@@ -1,4 +1,4 @@
-<p align="center"><img src="prokhat/v9/design-assets/ic_launcher_foreground.svg" width="96" alt="ProKhat pen and paper icon"></p>
+<p align="center"><img src="android/app/src/full/res/drawable-nodpi/procraft_mark.png" width="96" alt="ProKhat calligraphic khāʾ"></p>
 
 # ProKhat · برو خط
 

@@ -206,7 +206,14 @@ fun GalleryScreen(vm: CanvasViewModel) {
         val dropCell = cellSize(screenWidth, columns)
         // the title row laid out for the window (the shared core's rules): the buttons that fit,
         // the rest under More, and the title on one line, shrunk to fit beside them
-        val titleText = vm.openStack?.name ?: tr("ProCraft")
+        val brandName = androidx.compose.ui.res.stringResource(io.github.artcraftandroid.procraft.R.string.app_name)
+        val showMark = context.resources.getBoolean(io.github.artcraftandroid.procraft.R.bool.prokhat_brand) && screenWidth >= 600.dp
+        val titleText = vm.openStack?.name ?: brandName
+        val titleStart = when {
+            vm.openStack != null && !selecting -> 60f
+            vm.openStack == null && !selecting && showMark -> 84f
+            else -> 32f
+        }
         val titleStyle = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontSize = 36.sp, fontWeight = FontWeight.Bold))
         val titleMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
         val titleSize = remember(titleText, titleStyle) { titleMeasurer.measure(titleText, titleStyle, softWrap = false, maxLines = 1).size }
@@ -215,7 +222,7 @@ fun GalleryScreen(vm: CanvasViewModel) {
         val fit = io.github.artcraftandroid.procraft.core.galleryHeaderFit(
             screenWidth.value,
             // in a stack the name follows the way back; selecting, it stands alone
-            if (vm.openStack != null && !selecting) 60f else 32f,
+            titleStart,
             with(headerDensity) { titleSize.width.toDp().value },
             selecting,
             headerConfig.screenWidthDp > headerConfig.screenHeightDp,
@@ -227,7 +234,7 @@ fun GalleryScreen(vm: CanvasViewModel) {
         val cutouts = rememberCutouts(LocalClearance.current)
         val headerDrop = galleryHeaderDrop(
             cutouts,
-            if (vm.openStack != null && !selecting) 60f else 32f,
+            titleStart,
             minOf(with(headerDensity) { titleSize.width.toDp().value } * fit.titleScale, fit.titleRoom),
             fit.capsuleLeft,
             fit.capsuleWidth,
@@ -257,7 +264,7 @@ fun GalleryScreen(vm: CanvasViewModel) {
             if (selecting) {
                 val pick = picked()
                 SelectHeader(
-                    title = vm.openStack?.name ?: "ProCraft",
+                    title = titleText,
                     fit = fit,
                     titleHeight = titleHeight,
                     count = pick.entries.size,
@@ -281,6 +288,8 @@ fun GalleryScreen(vm: CanvasViewModel) {
                 )
             } else {
                 GalleryHeader(
+                    brandName = brandName,
+                    showMark = showMark,
                     stack = vm.openStack?.name,
                     fit = fit,
                     titleHeight = titleHeight,
@@ -869,6 +878,8 @@ fun GalleryScreen(vm: CanvasViewModel) {
  */
 @Composable
 private fun GalleryHeader(
+    brandName: String,
+    showMark: Boolean,
     stack: String?,
     fit: io.github.artcraftandroid.procraft.core.GalleryHeaderFit,
     titleHeight: Dp,
@@ -927,13 +938,19 @@ private fun GalleryHeader(
                 }
             } else {
                 // as wide as there is room beside the capsule, the name on one line in it
-                Box(Modifier.padding(start = 32.dp, top = 11.dp).size(fit.titleRoom.dp, titleHeight), contentAlignment = Alignment.CenterStart) {
-                    GalleryTitle(
-                        "ProCraft",
-                        Pc.GalleryTitle,
-                        fit,
-                        Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onAbout),
-                    )
+                Row(
+                    Modifier.padding(start = 32.dp, top = 11.dp)
+                        .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onAbout),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showMark) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(io.github.artcraftandroid.procraft.R.drawable.procraft_mark),
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 10.dp).size(42.dp).clip(RoundedCornerShape(10.dp)),
+                        )
+                    }
+                    GalleryTitle(brandName, Pc.GalleryTitle, fit, Modifier)
                 }
             }
         }
@@ -1999,15 +2016,15 @@ private fun AboutApp(onRecover: () -> Unit, onShareLog: () -> Unit, onClose: () 
     }
     Box(Modifier.fillMaxSize().background(AboutVeil).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }) {
         Column(Modifier.fillMaxWidth().padding(top = 95.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            // the launcher icon: its field, and its picture drawn at the adaptive icon's full size
+            // The ProKhat master already includes the full background and outer margins.
             Box(Modifier.size(300.dp).clip(RoundedCornerShape(67.dp)).background(AboutIconField), contentAlignment = Alignment.Center) {
                 androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(io.github.artcraftandroid.procraft.R.drawable.procraft_mark),
                     contentDescription = null,
-                    modifier = Modifier.requiredSize(450.dp),
+                    modifier = if (context.resources.getBoolean(io.github.artcraftandroid.procraft.R.bool.prokhat_brand)) Modifier.fillMaxSize() else Modifier.requiredSize(450.dp),
                 )
             }
-            Text(tr("ProCraft"), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 12.dp))
+            Text(androidx.compose.ui.res.stringResource(io.github.artcraftandroid.procraft.R.string.app_name), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 12.dp))
             Text(
                 version,
                 color = AboutInk,

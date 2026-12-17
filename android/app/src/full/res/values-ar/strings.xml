@@ -19,4 +19,5 @@
     <string name="prokhat_new_brush_set">مجموعة جديدة</string>
     <string name="prokhat_harakat_mode">قلم التشكيل</string>
     <string name="prokhat_sync_qalam">مزامنة تلقائية مع عرض القلم</string>
+    <string name="widget_recent_description">يفتح برو خط على آخر لوحة عملت عليها.</string>
 </resources>

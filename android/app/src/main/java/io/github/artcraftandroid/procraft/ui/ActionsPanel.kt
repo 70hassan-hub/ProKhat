@@ -146,6 +146,7 @@ private val ModelTabs = Tabs.mapIndexed { index, tab -> if (index == 3) Tab("3D"
 @Composable
 fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val editionName = androidx.compose.ui.res.stringResource(io.github.artcraftandroid.procraft.R.string.app_name)
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var exportingVideo by remember { mutableStateOf(false) }
@@ -347,7 +348,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         )
         else -> listOf(
             listOf(
-                Act(tr("About ProCraft")) { dialog = tr("ProCraft") to tr("Version {0}", versionName(context)) },
+                Act(tr("About ProCraft").replace("ProCraft", editionName)) { dialog = editionName to tr("Version {0}", versionName(context)) },
                 Act(tr("Licences")) { dialog = tr("Licences") to licences(context) },
             ),
             listOf(
@@ -1564,7 +1565,7 @@ internal fun shareFile(context: Context, file: File, mime: String) {
  */
 private fun shareSheet(context: Context, send: Intent, files: List<File>, mime: String): Intent {
     fun ours(intent: Intent, label: String) =
-        android.content.pm.LabeledIntent(intent, context.packageName, label, io.github.artcraftandroid.procraft.R.mipmap.ic_launcher)
+        android.content.pm.LabeledIntent(intent, context.packageName, label, context.applicationInfo.icon)
     val gallery = ours(io.github.artcraftandroid.procraft.SaveToGalleryActivity.intent(context, files, mime), tr("Save to Gallery"))
         .takeIf { io.github.artcraftandroid.procraft.savesToGallery(mime) }
     val save = ours(io.github.artcraftandroid.procraft.SaveToDeviceActivity.intent(context, files, mime), tr("Save to device"))

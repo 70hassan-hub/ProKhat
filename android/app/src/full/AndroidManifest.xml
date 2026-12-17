@@ -10,6 +10,7 @@
         tools:replace="android:icon,android:roundIcon">
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.ProKhat.Launch"
             android:colorMode="wideColorGamut" />
     </application>
 </manifest>

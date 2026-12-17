@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="prokhat_brand">true</bool>
+    <color name="prokhat_graphite">#050406</color>
+    <string name="widget_recent_description">Opens ProKhat at your most recent artwork.</string>
+    <style name="Theme.ProKhat.Launch" parent="Theme.ProCraft">
+        <item name="android:windowBackground">@drawable/prokhat_start</item>
+    </style>
+</resources>

@@ -90,6 +90,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Keep the pre-Android 12 launch artwork on the system starting window only.
+        if (android.os.Build.VERSION.SDK_INT < 31 && resources.getBoolean(io.github.artcraftandroid.procraft.R.bool.prokhat_brand)) {
+            setTheme(io.github.artcraftandroid.procraft.R.style.Theme_ProCraft)
+        }
         // the phone interface chosen (Prefs' Pocket / Full): it shows instead, handed what this was
         // started with, before anything of the full interface's is made
         if (InterfaceSwitch.chosen(this) == io.github.artcraftandroid.procraft.core.InterfaceChoice.PHONE) {
