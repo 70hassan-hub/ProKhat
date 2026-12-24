@@ -293,8 +293,8 @@ mod tests {
     }
 
     #[test]
-    fn all_46_plates_produce_selectable_regions() {
-        for plate_id in 1..=46 {
+    fn all_47_plates_produce_selectable_regions() {
+        for plate_id in 1..=47 {
             let layer=OverlayLayer {id:"a".into(),name:"a".into(),visible:true,locked:true,
                 snap_enabled:false,snap_radius_px:0.,style:Default::default(),
                 transform:OverlayTransform {center_x:1440.,center_y:960.,width_px:1632.,
@@ -304,7 +304,11 @@ mod tests {
             let result=build(&json.to_string(),2880,1920,0.75)
                 .unwrap_or_else(||panic!("plate {plate_id} exceeded limits"));
             let value:serde_json::Value=serde_json::from_str(&result).unwrap();
-            assert!(value["faces"].as_array().unwrap().len()>1,"plate {plate_id}");
+            let faces = value["faces"].as_array().unwrap().len();
+            assert!(faces>1,"plate {plate_id}");
+            if plate_id == 47 {
+                assert!(faces>1_000, "missing intersections in the five-centre grid: {faces}");
+            }
         }
     }
 

@@ -1273,7 +1273,7 @@ fun GridOverlayStackPanel(
             FilledTonalButton(onClick = onBuildShapes, modifier = Modifier.fillMaxWidth()) {
                 Text("Shape Builder  ·  منشئ الأشكال")
             }
-            Text("46 logo grids  ·  Arabic & Farsi  ·  Lined paper", color = Color(0xFFB0C3D4),
+            Text("47 logo grids  ·  Arabic & Farsi  ·  Lined paper", color = Color(0xFFB0C3D4),
                 style = MaterialTheme.typography.labelSmall)
             // 2. Active Overlay Stack (z-order, eye, lock, reorder, delete)
             if (layers.isNotEmpty()) {

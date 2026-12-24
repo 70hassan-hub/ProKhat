@@ -1901,7 +1901,12 @@ mod tests {
 
     #[test]
     fn construction_plates_keep_ids_proportions_and_bounds() {
-        assert_eq!(plates().len(), 46);
+        assert_eq!(plates().len(), 47);
+        let lattice = &plates()[46];
+        assert_eq!((lattice.lines.len(), lattice.circles.len()), (120, 50));
+        // The EPS clipping rectangle applies to straight lines only.
+        assert!(lattice.lines.iter().flatten().all(|n| n.abs() < 2820));
+        assert!(lattice.circles.iter().any(|c| c[0].abs()+c[2] > 4980));
         for (i, plate) in plates().iter().enumerate() {
             assert_eq!(plate.id as usize, i + 1);
             assert!(!plate.lines.is_empty() || !plate.circles.is_empty());
