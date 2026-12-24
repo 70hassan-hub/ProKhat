@@ -58,7 +58,8 @@ data class ArabicCalligraphyBrushUi(
     val flow: Float,
     val wetEdge: Float,
     val paperGrain: Float,
-    val defaultSizePx: Float
+    val defaultSizePx: Float,
+    val nibId: String? = factoryId
 ) {
     fun settingsMatch(other: ArabicCalligraphyBrushUi): Boolean =
         angleDeg == other.angleDeg &&
@@ -87,7 +88,7 @@ data class CalligraphyBrushSetUi(
 
 
 /** Immutable factory defaults mirroring `crates/arabic-calligraphy-brushes/src/defaults.rs`. */
-fun factoryDefaultArabicBrushes(): List<ArabicCalligraphyBrushUi> = listOf(
+private val originalPens = listOf(
     ArabicCalligraphyBrushUi("qalam_thuluth", "Thuluth Qalam", "قلم الثلث", "65° classical reed with crisp edges & corner-tilt hairlines", true, "qalam_thuluth", 65f, 0.09f, 1.4f, 0.42f, QalamAngleMode.FIXED_QATTAH, 0f, 0.16f, 0.95f, 0.35f, 0.06f, 0.96f, 0.14f, 0.08f, 42f),
     ArabicCalligraphyBrushUi("qalam_jali_thuluth", "Jali Thuluth Bamboo", "قلم الثلث الجلي (قصب)", "Monumental 64° bamboo qalam with pressure bleed", true, "qalam_jali_thuluth", 64f, 0.08f, 1.5f, 0.48f, QalamAngleMode.AZIMUTH_BLENDED, 0.12f, 0.18f, 1.00f, 0.30f, 0.12f, 0.94f, 0.24f, 0.14f, 78f),
     ArabicCalligraphyBrushUi("qalam_naskh", "Naskh Handam", "قلم النسخ (هندام)", "63° manuscript & poetry nib with ultra-tight spacing", true, "qalam_naskh", 63f, 0.11f, 1.2f, 0.34f, QalamAngleMode.FIXED_QATTAH, 0f, 0.10f, 0.92f, 0.28f, 0.03f, 0.98f, 0.08f, 0.05f, 22f),
@@ -102,11 +103,74 @@ fun factoryDefaultArabicBrushes(): List<ArabicCalligraphyBrushUi> = listOf(
     ArabicCalligraphyBrushUi("qalam_dry_bamboo", "Dry Bamboo Flourish", "قلم القصب الجاف (فني)", "66° split-bamboo nib with velocity dry-ink break & ahar grain", true, "qalam_dry_bamboo", 66f, 0.09f, 1.8f, 0.36f, QalamAngleMode.AZIMUTH_BLENDED, 0.28f, 0.30f, 0.95f, 0.40f, 0.42f, 0.88f, 0.20f, 0.38f, 84f)
 )
 
+// Original ProKhat tunings. Do not assign third-party pack IDs to these pens.
+private val studioPens by lazy {
+    val base = originalPens.associateBy { it.id }
+    fun variant(parent: String, slug: String, en: String, ar: String, note: String,
+                angle: Float, bevel: Float, width: Float, pressure: Float, smoothing: Float) =
+        base.getValue("qalam_" + parent).copy(
+            id = "qalam_" + slug, factoryId = "qalam_" + slug, nameEn = en, nameAr = ar,
+            description = note, angleDeg = angle, aspectRatio = bevel, defaultSizePx = width,
+            pressureSizeAmount = pressure, streamline = smoothing
+        )
+    originalPens + listOf(
+        variant("thuluth", "thuluth_fine", "Fine Thuluth", "ثلث دقيق",
+            "A narrow cut for counters and interlaced details", 67f, .068f, 20f, .14f, .49f)
+            .copy(spacingPct = .95f, wetEdge = .04f),
+        variant("naskh", "naskh_book", "Book Naskh", "نسخ الكتب",
+            "Even ink for compact Arabic text", 62f, .135f, 16f, .055f, .28f)
+            .copy(flow = 1f, paperGrain = 0f),
+        variant("naskh", "naskh_title", "Naskh Titles", "نسخ العناوين",
+            "Broader bowls and an even baseline for headings", 64f, .1f, 40f, .12f, .43f),
+        variant("ruqah", "ruqah_notes", "Ruq’ah Notes", "رقعة سريعة",
+            "A compact fixed cut with minimal smoothing", 57f, .18f, 18f, .06f, .12f),
+        variant("diwani", "diwani_flow", "Flowing Diwani", "ديواني مرسل",
+            "A flexible reed with slow turns for long joins", 68f, .095f, 42f, .3f, .63f)
+            .copy(azimuthBlendWeight = .24f, pressureGamma = .8f),
+        variant("diwani", "wissam", "Wissam", "وسام",
+            "A slender cut for expressive sweeps and tapered returns", 73f, .065f, 32f, .34f, .54f)
+            .copy(tiltHairlineSensitivity = .55f, azimuthBlendWeight = .26f),
+        variant("diwani_jali", "wissam_display", "Wissam Display", "وسام عريض",
+            "Fixed edge for high contrast lettering", 69f, .085f, 54f, .18f, .58f)
+            .copy(flow = 1f, paperGrain = 0f),
+        variant("nastaliq", "farsi_khafi", "Farsi Khafi", "نستعلیق خفی",
+            "Fine Persian hand with steady contact at small sizes", 70f, .092f, 18f, .16f, .38f)
+            .copy(azimuthBlendWeight = .1f, spacingPct = .9f, wetEdge = .05f),
+        variant("nastaliq", "farsi_jali", "Farsi Jali", "نستعلیق جلی",
+            "Broad strokes for large suspended forms", 72f, .06f, 60f, .24f, .59f)
+            .copy(pressureGamma = .96f, azimuthBlendWeight = .14f),
+        variant("nastaliq", "shekasteh", "Shekasteh", "شکسته نستعلیق",
+            "Short smoothing for fast linked Persian strokes", 68f, .083f, 28f, .33f, .25f)
+            .copy(azimuthBlendWeight = .34f, velocityInkDepletion = .12f),
+        variant("nastaliq", "farsi_mashq", "Farsi Mashq", "قلم مشق فارسی",
+            "Fixed angle for practising consistent proportions", 71f, .1f, 36f, .04f, .4f)
+            .copy(angleMode = QalamAngleMode.FIXED_QATTAH, azimuthBlendWeight = 0f, paperGrain = 0f),
+        variant("tashkeel", "tashkeel_fine", "Fine Harakat", "حركات دقيقة",
+            "Short clean accents for small letters", 62f, .16f, 7f, .08f, .16f)
+            .copy(flow = 1f, spacingPct = .9f, paperGrain = 0f)
+    )
+}
+
+fun factoryDefaultArabicBrushes(): List<ArabicCalligraphyBrushUi> = studioPens
+
+private fun family(brush: ArabicCalligraphyBrushUi): String {
+    if (!brush.isFactoryDefault) return "My pens · أقلامي"
+    return when (brush.factoryId?.removePrefix("qalam_")?.substringBefore('_')) {
+        "thuluth", "jali" -> "Thuluth · الثلث"
+        "naskh" -> "Naskh · النسخ"
+        "ruqah" -> "Ruq’ah · الرقعة"
+        "diwani", "wissam" -> "Diwani & Wissam · الديواني والوسام"
+        "nastaliq", "farsi", "shekasteh" -> "Farsi · فارسی"
+        "kufic", "maghribi" -> "Kufic & Maghribi · الكوفي والمغربي"
+        else -> "Marks & texture · التشكيل والملمس"
+    }
+}
+
 fun defaultCalligraphyBrushSets(): List<CalligraphyBrushSetUi> = listOf(
     CalligraphyBrushSetUi(
         id = FACTORY_ARABIC_SET_ID,
-        nameEn = "Arabic Calligraphy",
-        nameAr = "الخط العربي",
+        nameEn = "Arabic & Farsi",
+        nameAr = "الخط العربي والفارسي",
         isFactoryDefault = true,
         brushes = factoryDefaultArabicBrushes()
     )
@@ -142,6 +206,8 @@ fun ArabicCalligraphyBrushStudioScreen(
                 ?: currentSet.brushes.firstOrNull()?.id
         )
     }
+    var filter by remember(currentSet.id) { mutableStateOf("") }
+    val families = currentSet.brushes.groupBy(::family)
     val editingBrush = currentSet.brushes.firstOrNull { it.id == editingBrushId }
 
     var showNewSetDialog by remember { mutableStateOf(false) }
@@ -293,7 +359,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Import", style = MaterialTheme.typography.labelSmall)
+                                Text("JSON", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -348,11 +414,21 @@ fun ArabicCalligraphyBrushStudioScreen(
                     }
                 }
 
+                OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Find a pen · بحث") },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(currentSet.brushes, key = { it.id }) { brush ->
+                    families.forEach { (heading, group) ->
+                        val pens = group.filter {
+                            (heading + " " + it.nameEn + " " + it.nameAr).contains(filter.trim(), ignoreCase = true)
+                        }
+                        if (pens.isNotEmpty()) item {
+                            Text(heading, color = Color(0xFFDF8856), style = MaterialTheme.typography.labelLarge)
+                        }
+                    items(pens, key = { it.id }) { brush ->
                         val isSel = brush.id == editingBrush?.id
                         val modified = isBrushModifiedFromFactory(brush)
                         Surface(
@@ -434,6 +510,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -629,7 +706,7 @@ fun ArabicCalligraphyBrushStudioScreen(
             onDismissRequest = { showResetAllDialog = false },
             title = { Text("Reset Default Arabic Brushes?") },
             text = {
-                Text("Restores all 12 built-in Arabic Calligraphy brushes to their original factory settings. Your custom brush sets and duplicated brushes are kept safely intact.")
+                Text("Restores all 24 built-in Arabic and Farsi brushes to their original factory settings. Your custom brush sets and duplicated brushes are kept safely intact.")
             },
             confirmButton = {
                 Button(onClick = {

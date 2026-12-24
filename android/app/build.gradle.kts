@@ -211,6 +211,7 @@ android {
     // bindings, which would be in the app twice. Its code comes in by its package (pocketSources
     // below: not its stand-ins for the app's own classes), its resources as they are.
     sourceSets.getByName("main") {
+        assets.srcDir("../../crates/core/src/studio_grid/catalog")
         res.srcDir("../../pocket/android/ui/src/main/res")
     }
 

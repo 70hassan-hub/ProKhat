@@ -116,9 +116,16 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             notice(if (ok) "Saved · تم الحفظ" else "Save failed · تعذّر الحفظ")
         }
     }
+    var activeDrawer by remember { mutableStateOf(ProKhatDrawerTab.NONE) }
+    val nativeBrushes = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            activeDrawer = ProKhatDrawerTab.NONE
+            vm.importBrushes(uri)
+            expanded = false
+        }
+    }
     val svg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml"), ::write)
     val pack = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::write)
-    var activeDrawer by remember { mutableStateOf(ProKhatDrawerTab.NONE) }
     var brushSets by remember { mutableStateOf(prefsStore.loadBrushSets()) }
     var activeBrush by remember {
         mutableStateOf(
@@ -181,7 +188,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         val single = CalligraphyBrushSetUi("live", "", "", false, listOf(brush))
         val data = JSONObject(prefsStore.exportBrushSetToJson(single)).getJSONArray("brushes").getJSONObject(0)
             .put("width", width.toDouble()).put("azimuth", azimuth.toDouble())
-            .put("id", brush.factoryId ?: brush.id)
+            .put("id", brush.nibId ?: brush.factoryId ?: brush.id)
         val ok = vm.applyStudioQalam(data.toString())
         if (!ok) notice("Unable to apply pen")
         return ok
@@ -252,10 +259,16 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         }
         if (!available) return@Box
         if (!expanded) {
-            Button(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(
                 onClick = { expanded = true }, colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xEE191D35), contentColor = Color(0xFFF6EBD6))) {
                 Text("ProKhat  ·  خط", fontWeight = FontWeight.SemiBold)
+            }
+            FilledTonalButton(onClick = { expanded = true; activeDrawer = ProKhatDrawerTab.GRIDS }) {
+                Text("Grids  ·  الشبكات")
+            }
             }
             return@Box
         }
@@ -351,6 +364,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(editing.nameAr, Modifier.weight(1f), color = Color.White)
+                        TextButton(onClick = { nativeBrushes.launch(arrayOf("*/*")) }) { Text("Import .brushset → Library") }
                         TextButton(onClick = { activeDrawer = none }) { Text("Close · إغلاق") }
                         Button(onClick = {
                             if (applyPen(editing, editing.defaultSizePx)) {

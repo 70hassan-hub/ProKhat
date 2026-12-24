@@ -43,6 +43,7 @@ import kotlin.math.sqrt
 private const val STACK_PHI = 1.618034f
 
 enum class GridOverlayType(val title: String, val badge: String) {
+    CONSTRUCTION_PLATE("Construction plate", "EPS"),
     LOGO_CONSTRUCTION("Logo Grid", "6:4:3"),
     MODULAR("Modular Grid", "Cols×Rows"),
     BASELINE("Baseline Grid", "Type"),
@@ -160,7 +161,8 @@ data class StackOverlayLayer(
     val lawhaJadwalGapPx: Float = 18f,
     val lawhaShowShamsa: Boolean = true,
     val lawhaShamsaRadiusRatio: Float = 0.36f,
-    val lawhaCornerTicks: Boolean = true
+    val lawhaCornerTicks: Boolean = true,
+    val plateId: Int = 1
 )
 
 data class StackPresetEntry(
@@ -169,6 +171,9 @@ data class StackPresetEntry(
 )
 
 fun defaultLayerFor(type: GridOverlayType): StackOverlayLayer = when (type) {
+    GridOverlayType.CONSTRUCTION_PLATE -> StackOverlayLayer(
+        type = type, lineColor = Color(0xFF4589A8), opacity = 0.70f, strokeWidthPx = 1.5f
+    )
     GridOverlayType.LOGO_CONSTRUCTION -> StackOverlayLayer(
         type = type,
         name = "Logo Grid (12 div)",
@@ -372,7 +377,7 @@ fun serializeStackToRustJson(
     val minDim = min(canvasW, canvasH)
 
     for (layer in layers) {
-        val isSquare = layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
+        val isSquare = layer.type == GridOverlayType.CONSTRUCTION_PLATE || layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
             layer.type == GridOverlayType.ICON_KEYLINES
         val wPx = if (isSquare) minDim * layer.widthFraction else canvasW * layer.widthFraction
         val hPx = if (isSquare) minDim * layer.widthFraction else canvasH * layer.heightFraction
@@ -393,6 +398,10 @@ fun serializeStackToRustJson(
         }
 
         val kind = when (layer.type) {
+            GridOverlayType.CONSTRUCTION_PLATE -> JSONObject().apply {
+                put("type", "construction_plate")
+                put("plate_id", layer.plateId)
+            }
             GridOverlayType.LOGO_CONSTRUCTION -> JSONObject().apply {
                 put("type", "logo_construction")
                 put("divisions", layer.logoDivisions)
@@ -550,19 +559,20 @@ fun MultiGridCanvasOverlay(
         modifier
     }
 
+    val plates = if (layers.any { it.type == GridOverlayType.CONSTRUCTION_PLATE }) rememberPlates() else emptyMap()
     Canvas(modifier = interactiveMod.fillMaxSize()) {
         for (layer in layers) {
             if (!layer.visible) continue
-            drawOverlayLayer(layer)
+            drawOverlayLayer(layer, plates[layer.plateId])
         }
     }
 }
 
-private fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer) {
+internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPlate?) {
     val cx = size.width * layer.centerXFraction
     val cy = size.height * layer.centerYFraction
     val minDim = min(size.width, size.height)
-    val isSquare = layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
+    val isSquare = layer.type == GridOverlayType.CONSTRUCTION_PLATE || layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
         layer.type == GridOverlayType.ICON_KEYLINES
     val w = if (isSquare) minDim * layer.widthFraction else size.width * layer.widthFraction
     val h = if (isSquare) minDim * layer.widthFraction else size.height * layer.heightFraction
@@ -579,6 +589,12 @@ private fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer) {
         rotate(degrees = layer.rotationDeg, pivot = Offset.Zero)
     }) {
         when (layer.type) {
+            GridOverlayType.CONSTRUCTION_PLATE -> if (plate != null) {
+                val unit = w / 10000f
+                withTransform({ scale(unit, unit, Offset.Zero) }) {
+                    drawPath(plate.path, mainCol, style = Stroke(width = sw / unit.coerceAtLeast(0.0001f)))
+                }
+            }
             GridOverlayType.LOGO_CONSTRUCTION -> {
                 val divs = layer.logoDivisions.coerceIn(6, 24)
                 val step = w / divs.toFloat()
@@ -1192,6 +1208,13 @@ fun GridOverlayStackPanel(
     onExportStackSvg: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var browsing by remember { mutableStateOf(false) }
+    if (browsing) GridCatalog(customPresets, layers.size, { browsing = false }) { preset, replace ->
+        val next = preset.layers.map { it.copy(id = UUID.randomUUID().toString().take(8)) }
+        onLayersChange(if (replace) next else layers + next)
+        onSelectLayer(next.firstOrNull()?.id)
+        browsing = false
+    }
     var presetNameInput by remember { mutableStateOf("") }
     val selected = layers.firstOrNull { it.id == selectedLayerId } ?: layers.firstOrNull()
     val swatches = listOf(
@@ -1243,26 +1266,11 @@ fun GridOverlayStackPanel(
                 }
             }
 
-            // 1. Add Overlay Bar (all 8 stackable grids)
-            Text("Add Overlay to Stack", color = Color(0xFFD5DAE5), style = MaterialTheme.typography.labelMedium)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GridOverlayType.entries.forEach { type ->
-                    AssistChip(
-                        onClick = {
-                            val created = defaultLayerFor(type)
-                            onLayersChange(layers + created)
-                            onSelectLayer(created.id)
-                        },
-                        label = { Text("+ ${type.title}") }
-                    )
-                }
+            Button(onClick = { browsing = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Grid presets  ·  مكتبة الشبكات")
             }
-
+            Text("46 logo grids  ·  Arabic & Farsi  ·  Lined paper", color = Color(0xFFB0C3D4),
+                style = MaterialTheme.typography.labelSmall)
             // 2. Active Overlay Stack (z-order, eye, lock, reorder, delete)
             if (layers.isNotEmpty()) {
                 Surface(
@@ -1346,6 +1354,14 @@ fun GridOverlayStackPanel(
                 )
 
                 when (cur.type) {
+                    GridOverlayType.CONSTRUCTION_PLATE -> {
+                        LabeledSlider("Scale", cur.widthFraction, .15f..1.5f, "${(cur.widthFraction * 100).roundToInt()}%") {
+                            updateLayer(cur.copy(widthFraction = it, heightFraction = it))
+                        }
+                        LabeledSlider("Rotation", cur.rotationDeg.coerceIn(-360f, 360f), -360f..360f, "${cur.rotationDeg.roundToInt()}°") {
+                            updateLayer(cur.copy(rotationDeg = it))
+                        }
+                    }
                     GridOverlayType.LOGO_CONSTRUCTION -> {
                         LabeledSlider("Divisions", cur.logoDivisions.toFloat(), 6f..24f, "${cur.logoDivisions}×${cur.logoDivisions}") {
                             updateLayer(cur.copy(logoDivisions = it.roundToInt().coerceIn(6, 24)))
@@ -1589,26 +1605,8 @@ fun GridOverlayStackPanel(
                 }
             }
 
-            // 4. Built-in & Custom Stack Presets
             HorizontalDivider(color = Color(0xFF2B303C))
-            Text("Workspace Stack Presets", color = Color.White, fontWeight = FontWeight.Medium)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                (builtInStackPresets() + customPresets).forEach { preset ->
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onLayersChange(preset.layers)
-                            onSelectLayer(preset.layers.firstOrNull()?.id)
-                        },
-                        label = { Text(preset.name) }
-                    )
-                }
-            }
+            Text("Save to My grids  ·  شبكاتي", color = Color.White, fontWeight = FontWeight.Medium)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

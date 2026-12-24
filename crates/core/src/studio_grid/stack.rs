@@ -69,6 +69,8 @@ impl Default for OverlayStyle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OverlayKind {
+    /// Stable one-based ID, independent of presentation order.
+    ConstructionPlate { plate_id: u16 },
     /// Divided square (6..24), fixed diagonals/medians, 6:4:3 harmonic circles, optional 1/phi golden circle.
     LogoConstruction {
         divisions: u32,
@@ -723,6 +725,23 @@ impl OverlayStack {
     }
 }
 
+#[derive(Deserialize)]
+struct Plate {
+    id: u16,
+    lines: Vec<[i16; 4]>,
+    circles: Vec<[i16; 3]>,
+}
+
+// Shared with Android. Coordinates are in 1/10000 of the longer dimension,
+// relative to the centre. Never stretch a circle into an ellipse.
+fn plates() -> &'static [Plate] {
+    static DATA: std::sync::OnceLock<Vec<Plate>> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        include_str!("catalog/prokhat_plates.jsonl").lines()
+            .filter_map(|s| serde_json::from_str(s).ok()).collect()
+    })
+}
+
 pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
     let tf = &layer.transform;
     let w = tf.width_px.max(1.0);
@@ -732,6 +751,19 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
     let mut geom = OverlayGeometry::default();
 
     match &layer.kind {
+        OverlayKind::ConstructionPlate { plate_id } => {
+            if let Some(plate) = plates().iter().find(|p| p.id == *plate_id) {
+                let unit = w.min(h) / 10_000.;
+                let px = |a: i16| f32::from(a) * unit;
+                geom.primary_lines.extend(plate.lines.iter().map(|&[x, y, u, v]| {
+                    tf.line(px(x), px(y), px(u), px(v))
+                }));
+                geom.circles.extend(plate.circles.iter().map(|&[x, y, r]| {
+                    let (cx, cy) = tf.to_canvas(px(x), px(y));
+                    CircleGuide { cx, cy, radius: px(r), is_golden: false }
+                }));
+            }
+        }
         OverlayKind::LogoConstruction {
             divisions,
             show_construction_circles,
@@ -1868,11 +1900,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_all_eight_stackable_overlay_types() {
+    fn construction_plates_keep_ids_proportions_and_bounds() {
+        assert_eq!(plates().len(), 46);
+        for (i, plate) in plates().iter().enumerate() {
+            assert_eq!(plate.id as usize, i + 1);
+            assert!(!plate.lines.is_empty() || !plate.circles.is_empty());
+            assert!(plate.lines.iter().flatten().all(|v| v.abs() <= 5000));
+            assert!(plate.circles.iter().all(|c| c[2] > 0 && c[2] <= 5000));
+        }
+        let mut layer = OverlayLayer {
+            id: "test".into(), name: "Test".into(), visible: true, locked: true,
+            snap_enabled: true, snap_radius_px: 8., style: OverlayStyle::default(),
+            transform: OverlayTransform { center_x: 500., center_y: 350., width_px: 1000.,
+                height_px: 1000., rotation_deg: 90. },
+            kind: serde_json::from_str(r#"{"type":"construction_plate","plate_id":1}"#).unwrap(),
+        };
+        let g = generate_layer_geometry(&layer);
+        assert_eq!(g.circles.len(), 5);
+        assert_eq!(g.primary_lines.len(), 6);
+        assert!((g.circles[0].radius - 78.7).abs() < 0.01);
+        assert!((g.primary_lines[0].x1 - g.primary_lines[0].x2).abs() < 0.01);
+        layer.kind = OverlayKind::ConstructionPlate { plate_id: 0 };
+        assert!(generate_layer_geometry(&layer).primary_lines.is_empty());
+    }
+
+    #[test]
+    fn generates_all_stackable_overlay_types() {
         let presets = OverlayStack::built_in_presets(2880.0, 1920.0);
         assert_eq!(presets.len(), 9);
 
         let all_kinds = [
+            OverlayKind::ConstructionPlate { plate_id: 46 },
             OverlayKind::LogoConstruction {
                 divisions: 12,
                 show_construction_circles: true,

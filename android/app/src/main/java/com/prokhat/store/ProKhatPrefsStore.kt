@@ -92,7 +92,13 @@ class ProKhatPrefsStore(context: Context) {
         if (parsed.isEmpty()) return defaultCalligraphyBrushSets()
         // Always ensure the built-in Arabic Calligraphy set exists
         return if (parsed.any { it.id == FACTORY_ARABIC_SET_ID }) {
-            parsed
+            parsed.map { set ->
+                if (set.id != FACTORY_ARABIC_SET_ID) set else {
+                    val existing = set.brushes.map { it.id }.toSet()
+                    set.copy(nameEn = "Arabic & Farsi", nameAr = "الخط العربي والفارسي",
+                        brushes = set.brushes + factoryDefaultArabicBrushes().filterNot { it.id in existing })
+                }
+            }
         } else {
             defaultCalligraphyBrushSets() + parsed
         }
@@ -140,6 +146,7 @@ class ProKhatPrefsStore(context: Context) {
                 put("description", b.description)
                 put("isFactoryDefault", b.isFactoryDefault)
                 put("factoryId", b.factoryId ?: JSONObject.NULL)
+            put("nibId", b.nibId ?: JSONObject.NULL)
                 put("angleDeg", b.angleDeg.toDouble())
                 put("aspectRatio", b.aspectRatio.toDouble())
                 put("spacingPct", b.spacingPct.toDouble())
@@ -175,6 +182,8 @@ class ProKhatPrefsStore(context: Context) {
                         nameAr = b.optString("nameAr", "قلم"),
                         description = b.optString("description", ""),
                         isFactoryDefault = b.optBoolean("isFactoryDefault", false),
+                        nibId = b.optString("nibId", "").takeIf { it.startsWith("qalam_") }
+                            ?: factoryDefaultArabicBrushes().find { it.id == fidRaw }?.nibId,
                         factoryId = fidRaw.takeIf { it.isNotEmpty() && it != "null" },
                         angleDeg = b.optDouble("angleDeg", 65.0).toFloat().also { require(it.isFinite() && it in -360f..512f) },
                         aspectRatio = b.optDouble("aspectRatio", 0.10).toFloat().also { require(it.isFinite() && it in -360f..512f) },
@@ -245,6 +254,7 @@ class ProKhatPrefsStore(context: Context) {
     private fun encodeLayer(l: StackOverlayLayer): JSONObject = JSONObject().apply {
         put("id", l.id)
         put("type", l.type.name)
+        if (l.type == GridOverlayType.CONSTRUCTION_PLATE) put("plateId", l.plateId)
         put("name", l.name)
         put("visible", l.visible)
         put("locked", l.locked)
@@ -325,6 +335,7 @@ class ProKhatPrefsStore(context: Context) {
         return StackOverlayLayer(
             id = o.optString("id", "layer"),
             type = type,
+            plateId = o.optInt("plateId", 1),
             name = o.optString("name", type.title),
             visible = o.optBoolean("visible", true),
             locked = o.optBoolean("locked", true),
