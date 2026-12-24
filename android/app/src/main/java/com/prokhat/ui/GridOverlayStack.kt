@@ -1206,6 +1206,7 @@ fun GridOverlayStackPanel(
     onSelectLayer: (String?) -> Unit,
     onSavePreset: (String, List<StackOverlayLayer>) -> Unit,
     onExportStackSvg: () -> Unit,
+    onBuildShapes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var browsing by remember { mutableStateOf(false) }
@@ -1268,6 +1269,9 @@ fun GridOverlayStackPanel(
 
             Button(onClick = { browsing = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Grid presets  ·  مكتبة الشبكات")
+            }
+            FilledTonalButton(onClick = onBuildShapes, modifier = Modifier.fillMaxWidth()) {
+                Text("Shape Builder  ·  منشئ الأشكال")
             }
             Text("46 logo grids  ·  Arabic & Farsi  ·  Lined paper", color = Color(0xFFB0C3D4),
                 style = MaterialTheme.typography.labelSmall)

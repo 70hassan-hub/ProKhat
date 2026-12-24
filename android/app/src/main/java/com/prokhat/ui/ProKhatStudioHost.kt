@@ -98,6 +98,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     val prefsStore = remember { ProKhatPrefsStore(context) }
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
+    var building by remember(session) { mutableStateOf(false) }
     var askSheet by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     fun notice(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -236,7 +237,12 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         title = { Text("SVG · تصدير") },
         confirmButton = { TextButton(onClick = { export(false) }) { Text("Grid · الشبكة") } },
         dismissButton = { TextButton(onClick = { export(true) }) { Text("Spec sheet · المواصفات") } })
-    BackHandler(enabled = available && expanded) {
+    if (building && available) {
+        key(session) {
+            ShapeEditor(vm, session, guides.filter { it.visible }, customGridPresets) { building = false }
+        }
+    }
+    BackHandler(enabled = available && expanded && !building) {
         if (activeDrawer != none) activeDrawer = none else expanded = false
     }
     val labelBrushes = if (ar) "الأقلام" else "Brushes"
@@ -308,6 +314,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                 StudioPillTab("$labelGrids (${gridLayers.count { it.visible }})", activeDrawer == ProKhatDrawerTab.GRIDS) {
                     activeDrawer = if (activeDrawer == ProKhatDrawerTab.GRIDS) ProKhatDrawerTab.NONE else ProKhatDrawerTab.GRIDS
                 }
+                StudioPillTab("Shape Builder", building) { building = true }
                 StudioPillTab(labelHarakat, activeDrawer == ProKhatDrawerTab.HARAKAT) {
                     activeDrawer = if (activeDrawer == ProKhatDrawerTab.HARAKAT) ProKhatDrawerTab.NONE else ProKhatDrawerTab.HARAKAT
                 }
@@ -400,7 +407,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                             customGridPresets = updated
                             scope.launch(Dispatchers.IO) { runCatching { prefsStore.saveCustomGridPresets(updated) } }
                         },
-                        onExportStackSvg = { askSheet = true }
+                        onExportStackSvg = { askSheet = true },
+                        onBuildShapes = { building = true }
                     )
                 }
             }

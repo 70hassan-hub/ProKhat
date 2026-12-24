@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The source kit is pinned under prokhat/v9. Expose its vector writers through
 //! the same UniFFI library as the canvas. No second JVM loader or session.
+mod builder;
+
+#[uniffi::export]
+pub fn prokhat_shape_mesh(json: String, width: u32, height: u32, gap: f32) -> Option<String> {
+    builder::build(&json, width, height, gap)
+}
+
 use crate::{qalam_marks, studio_grid, CanvasSession};
 
 #[uniffi::export]
