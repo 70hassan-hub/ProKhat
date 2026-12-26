@@ -4,7 +4,7 @@ Base `bearcraft-studios/procraft@00cab1f7d02f193ec36780febdf0f990c05737cb`. Pres
 
 ## Build and install
 
-The MatePad workflow uses a temporary development key with a release-optimized build. Changing the signing key usually requires removing the previous test install. Back up your art via the system file picker before removing the app. Use disposable copies of projects. Install only on an APK-compatible device and keep the original app and source files.
+The MatePad workflow signs its release-optimized build with the [permanent key](signing.md), or with a temporary one where none is set up. Changing the signing key usually requires removing the previous test install. Back up your art via the system file picker before removing the app. Use disposable copies of projects. Install only on an APK-compatible device and keep the original app and source files.
 
 ```sh
 cd android
