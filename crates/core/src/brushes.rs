@@ -1661,7 +1661,7 @@ mod tests {
             }
         }
         crate::drawn_previews::TEST_ARCHIVE.set(None);
-        assert_eq!((n, count), (598, 598), "the library as it ships");
+        assert_eq!((n, count), (610, 610), "the library as it ships, the 12 Qalam pens too");
         assert_eq!(s.shared.lock().drawn_previews.missed, 0);
     }
 
