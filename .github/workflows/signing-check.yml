@@ -1,0 +1,27 @@
+# Says in seconds whether the APK workflow will find its signing secrets. Never shows them.
+name: Signing secrets check
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/signing-check.yml]
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository == '70hassan-hub/ProKhat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Look for the two repository secrets
+        env:
+          KEYSTORE: ${{ secrets.PROKHAT_KEYSTORE_BASE64 != '' }}
+          PASSWORD: ${{ secrets.PROKHAT_KEYSTORE_PASSWORD != '' }}
+          AS_VARIABLE: ${{ vars.PROKHAT_KEYSTORE_BASE64 != '' || vars.PROKHAT_KEYSTORE_PASSWORD != '' }}
+        run: |
+          echo "PROKHAT_KEYSTORE_BASE64 found: $KEYSTORE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PROKHAT_KEYSTORE_PASSWORD found: $PASSWORD" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$AS_VARIABLE" == true ]]; then
+            echo '::error::Saved as a variable, which logs can show. Delete it and make a new key. See docs/signing.md'
+          fi
+          [[ "$KEYSTORE" == true && "$PASSWORD" == true && "$AS_VARIABLE" == false ]]
