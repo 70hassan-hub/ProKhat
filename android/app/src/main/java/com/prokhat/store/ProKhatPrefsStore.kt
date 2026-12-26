@@ -119,26 +119,22 @@ class ProKhatPrefsStore(context: Context) {
     fun saveStudioPen(p: StudioPenInUse) {
         val o = JSONObject()
             .put("pen", encodeBrushSet(CalligraphyBrushSetUi("live", "", "", false, listOf(p.pen))))
-            .put("mainWidth", p.mainWidthPx.toDouble())
-            .put("nib", p.nib)
         p.library?.let {
             o.put("librarySet", it.set).put("librarySetNth", it.setNth)
                 .put("libraryBrush", it.brush).put("libraryIndex", it.index)
+                .put("libraryWidth", p.libraryWidthPx.toDouble())
         }
         prefs.edit().putString("studio_pen_in_use", o.toString()).apply()
     }
 
     fun loadStudioPen(): StudioPenInUse? = runCatching {
         val o = JSONObject(prefs.getString("studio_pen_in_use", null) ?: return null)
-        val width = o.getDouble("mainWidth").toFloat()
-        require(width.isFinite() && width > 0f)
         StudioPenInUse(
             pen = requireNotNull(decodeBrushSet(o.getJSONObject("pen"))).brushes.single(),
-            mainWidthPx = width,
-            nib = o.getBoolean("nib"),
             library = if (!o.has("libraryBrush")) null else
                 StudioLibraryBrush(o.getString("librarySet"), o.getInt("librarySetNth"),
-                    o.getString("libraryBrush"), o.getInt("libraryIndex"))
+                    o.getString("libraryBrush"), o.getInt("libraryIndex")),
+            libraryWidthPx = o.optDouble("libraryWidth", 0.0).toFloat()
         )
     }.getOrNull()
 

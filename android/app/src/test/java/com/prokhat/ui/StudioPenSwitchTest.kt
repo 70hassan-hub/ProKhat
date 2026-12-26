@@ -24,22 +24,26 @@ class StudioPenSwitchTest {
         var library: StudioLibraryBrush? = StudioLibraryBrush("Inking", 0, "Dry Ink", 3)
         var pen: ArabicCalligraphyBrushUi? = null
         var width = 80f
+        var nib: Float? = null
         var refuses = false
         var deleted = false
 
         override fun paintWidthPx() = width
+        override fun nibOf() = nib
         override fun libraryBrush() = library
-        override fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float): Boolean {
+        override fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float, nibOf: Float?): Boolean {
             if (refuses) return false
             library = null
             this.pen = pen
             width = widthPx
+            nib = nibOf
             return true
         }
         override fun choose(brush: StudioLibraryBrush): Boolean {
             if (deleted) return false
             library = brush
             pen = null
+            nib = null
             width = 80f
             return true
         }
@@ -55,10 +59,10 @@ class StudioPenSwitchTest {
         pens.toggle(114f)
         assertTrue(pens.harakat)
         assertEquals(114f, paint.width)
-        assertEquals(300f, pens.mainWidthPx)
+        assertEquals(300f, pens.nibOfPx)
         // Another mark's nib is still a stand-in for the same main pen.
         pens.useHarakat(126f)
-        assertEquals(300f, pens.mainWidthPx)
+        assertEquals(300f, pens.nibOfPx)
         pens.toggle(114f)
         assertFalse(pens.harakat)
         assertEquals("qalam_ruqah", paint.pen?.id)
@@ -79,6 +83,7 @@ class StudioPenSwitchTest {
         // Harakat, then a library brush with the studio closed: not harakat on the next opening.
         main.toggle(10f)
         paint.library = StudioLibraryBrush("Inking", 0, "Technical Pen", 1)
+        paint.nib = null
         assertFalse(open().harakat)
     }
 
@@ -103,11 +108,12 @@ class StudioPenSwitchTest {
         pens.brushChanged() // the nib itself
         assertTrue(pens.harakat)
         paint.library = StudioLibraryBrush("Inking", 0, "Technical Pen", 1)
+        paint.nib = null
         paint.width = 12f
         pens.brushChanged()
         assertFalse(pens.harakat)
         pens.toggle(5f)
-        assertEquals(12f, pens.mainWidthPx)
+        assertEquals(12f, pens.nibOfPx)
         pens.toggle(5f)
         assertEquals("Technical Pen", paint.library?.brush)
     }
@@ -117,19 +123,34 @@ class StudioPenSwitchTest {
         pens.apply(thuluth)
         pens.toggle(16f)
         paint.library = StudioLibraryBrush("Inking", 0, "Technical Pen", 1)
+        paint.nib = null
         pens.brushChanged()
         assertFalse(pens.harakat)
         // Previous brush, or the studio's slot picked in the library.
         paint.library = null
+        paint.nib = 42f
         paint.width = 16f
         pens.brushChanged()
         assertTrue(pens.harakat)
-        assertEquals(42f, pens.mainWidthPx)
+        assertEquals(42f, pens.nibOfPx)
         assertTrue(open().harakat)
         pens.toggle(16f)
         assertFalse(pens.harakat)
         assertEquals(42f, paint.width)
         assertEquals(thuluth, paint.pen)
+    }
+
+    @Test fun aNibOfAnotherLibraryGoesBackToItsOwnWidth() {
+        open().toggle(30f) // over Dry Ink, 80 px
+        // Another library's slot, left on the nib of a 42 px pen.
+        paint.nib = 42f
+        paint.width = 16f
+        val pens = open()
+        assertTrue(pens.harakat)
+        pens.toggle(16f)
+        assertNull(paint.library)
+        assertEquals(42f, paint.width)
+        assertFalse(pens.harakat)
     }
 
     @Test fun aBrushIsFoundAgainAsSetsMoveAndAreCopied() {

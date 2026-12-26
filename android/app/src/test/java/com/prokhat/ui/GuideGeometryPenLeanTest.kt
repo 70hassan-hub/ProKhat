@@ -47,9 +47,11 @@ class GuideGeometryPenLeanTest {
         val angle = Math.toRadians(62.0)
         val slope = -(kotlin.math.sin(angle) / kotlin.math.cos(angle)).toFloat()
         val step = 36f / kotlin.math.cos(angle).toFloat()
-        val half = 2160f * defaultLayerFor(GridOverlayType.NUQTA_PROPORTIONAL).widthFraction / 2f
+        val frame = defaultLayerFor(GridOverlayType.NUQTA_PROPORTIONAL)
+        val hw = 2160f * frame.widthFraction / 2f
+        val hh = 2160f * frame.heightFraction / 2f
         for (k in listOf(-12, 12)) {
-            val (a, b) = requireNotNull(clipIsoLine(slope, k * step, half, half)) { "line $k" }
+            val (a, b) = requireNotNull(clipIsoLine(slope, k * step, hw, hh)) { "line $k" }
             assertTrue("line $k is ${(b - a).getDistance()} long", (b - a).getDistance() > 1500f)
         }
         // And no line anywhere is a stub where a longer one lies.
@@ -57,15 +59,15 @@ class GuideGeometryPenLeanTest {
             val turn = Math.toRadians(deg.toDouble())
             val m = -tan(turn).toFloat()
             val c = size / kotlin.math.cos(turn).toFloat()
-            val most = kotlin.math.ceil((half + half * abs(m)) / c).toInt()
+            val most = kotlin.math.ceil((hh + hw * abs(m)) / c).toInt()
             for (k in -most..most) {
-                // How far the line is from the middle says whether it crosses the square.
+                // How far the line is from the middle says whether it crosses the frame.
                 val off = abs(k * size.toFloat())
-                val reach = half * (kotlin.math.sin(turn) + kotlin.math.cos(turn)).toFloat()
-                val line = clipIsoLine(m, k * c, half, half)
+                val reach = (hw * kotlin.math.sin(turn) + hh * kotlin.math.cos(turn)).toFloat()
+                val line = clipIsoLine(m, k * c, hw, hh)
                 if (off < reach - 1f) assertNotNull("$deg, $size, $k", line)
-                val inner = half * abs(kotlin.math.sin(turn) - kotlin.math.cos(turn)).toFloat()
-                if (off < inner) assertTrue("$deg, $size, $k", (line!!.second - line.first).getDistance() > 2f * half - 1f)
+                val inner = abs(hw * kotlin.math.sin(turn) - hh * kotlin.math.cos(turn)).toFloat()
+                if (off < inner) assertTrue("$deg, $size, $k", (line!!.second - line.first).getDistance() > 2f * hh - 1f)
             }
         }
     }

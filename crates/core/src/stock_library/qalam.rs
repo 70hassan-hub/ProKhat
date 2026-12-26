@@ -320,6 +320,9 @@ struct StudioPen {
     streamline: f32, azimuth: f32, pressure_size_amount: f32, pressure_gamma: f32,
     tilt_hairline_sensitivity: f32, velocity_ink_depletion: f32, flow: f32,
     wet_edge: f32, paper_grain: f32, width: f32,
+    /// The main qalam's width, for the harakat nib that stands in for it.
+    #[serde(default)]
+    nib_of: Option<f32>,
 }
 
 use crate::CanvasSession;
@@ -328,12 +331,21 @@ const LIVE: &str = "Live Qalam";
 /// The live pen's stamp at the top of the size slider.
 const LIVE_MOST: f32 = 320.;
 
-/// Where the library has the studio's own pen. A copy of it is the user's, whatever it is made from.
+/// A brush's own settings are read back from a file as 0 to 1, so the main pen's width is kept as a
+/// share of this many pixels.
+const NIB_OF_MOST: f32 = 4096.;
+
+/// Where the library has the studio's own pen: the one in hand, where its set was copied. A copy of
+/// the brush alone is the user's.
 fn live_slot(st: &crate::State) -> Option<(usize, usize)> {
-    st.library.iter().enumerate().find_map(|(s,set)| {
-        if set.name != LIVE_SET || set.plugin.is_some() {return None}
-        set.brushes.iter().position(|b| b.name == LIVE && b.extra.contains_key("prokhat_live")).map(|i|(s,i))
-    })
+    let live = |s: usize, i: usize| st.library.get(s).is_some_and(|set| {
+        set.name == LIVE_SET && set.plugin.is_none()
+            && set.brushes.get(i).is_some_and(|b| b.name == LIVE && b.extra.contains_key("prokhat_live"))
+    });
+    let in_hand = st.brush_ref(crate::ToolKind::Paint);
+    if live(in_hand.0, in_hand.1) { return Some(in_hand); }
+    st.library.iter().enumerate()
+        .find_map(|(s,set)| (0..set.brushes.len()).find(|&i| live(s,i)).map(|i|(s,i)))
 }
 
 #[uniffi::export]
@@ -362,6 +374,9 @@ impl CanvasSession {
         b.shape.follow_azimuth = p.azimuth > 0.;
         b.extra.insert("prokhat_turn".into(), p.azimuth.clamp(0.,1.));
         b.extra.insert("prokhat_live".into(),1.);
+        if let Some(main) = p.nib_of.filter(|w| w.is_finite() && *w > 0.) {
+            b.extra.insert("prokhat_nib_of".into(),(main / NIB_OF_MOST).min(1.));
+        }
         b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
         b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
         b.set_setting("pressure_bleed", p.wet_edge.clamp(0.,1.));
@@ -399,6 +414,12 @@ impl CanvasSession {
         let st = self.shared.lock();
         let paint = crate::ToolKind::Paint;
         st.brush(paint).diameter(st.sliders(paint).size) * FILL
+    }
+
+    /// The width of the main qalam the paint tool's brush stands in for, none if it is no harakat nib.
+    /// The brush itself says so, wherever its set is moved, renamed or copied to.
+    pub fn prokhat_nib_of(&self) -> Option<f32> {
+        self.shared.lock().brush(crate::ToolKind::Paint).extra.get("prokhat_nib_of").map(|w| w * NIB_OF_MOST)
     }
 
     /// The library's brush the paint tool holds, none while it holds the studio's own pen.
@@ -457,6 +478,36 @@ fn the_width_is_the_pen_s_whatever_tool_is_in_hand() {
     let chosen = s.current_brush();
     s.set_tool(crate::ToolKind::Erase);
     assert_eq!(s.prokhat_library_brush(), Some(chosen));
+}
+
+#[test]
+fn a_harakat_nib_says_what_it_stands_in_for_wherever_its_set_goes() {
+    let s = CanvasSession::new(128, 128);
+    let pen = |width: f32, nib: &str| format!(r#"{{"id":"qalam_thuluth","width":{width},"angleDeg":65,"aspectRatio":0.09,"spacingPct":1.2,"streamline":0.42,"azimuth":0,"pressureSizeAmount":0.16,"pressureGamma":0.95,"tiltHairlineSensitivity":0.35,"velocityInkDepletion":0,"flow":0.96,"wetEdge":0.14,"paperGrain":0.08{nib}}}"#);
+    let of = |s: &CanvasSession| s.prokhat_nib_of().map(|w| (w * 100.).round() / 100.);
+    assert_eq!(s.prokhat_nib_of(), None);
+    assert!(s.prokhat_apply_pen(pen(42.3, "")));
+    assert_eq!(s.prokhat_nib_of(), None);
+    let nib = || pen(16.1, r#","nibOf":42.3"#);
+    assert!(s.prokhat_apply_pen(nib()));
+    assert_eq!(of(&s), Some(42.3));
+    // The set copied: the one in hand is still the studio's, and the next pen goes there.
+    let sets = s.brush_library().len();
+    s.duplicate_brush_set(s.current_brush().set).unwrap();
+    assert_eq!((of(&s), s.prokhat_library_brush()), (Some(42.3), None));
+    let held = s.current_brush();
+    assert!(s.prokhat_apply_pen(pen(42.3, "")));
+    assert_eq!((s.prokhat_nib_of(), s.current_brush()), (None, held));
+    assert_eq!(s.brush_library().len(), sets + 1);
+    // Renamed with the nib in hand, and saved and read again.
+    assert!(s.prokhat_apply_pen(nib()));
+    let at = s.current_brush();
+    assert!(s.rename_brush_set(at.set, "Mine".into()));
+    assert_eq!(of(&s), Some(42.3));
+    let next = CanvasSession::new(128, 128);
+    assert!(next.load_brush_library(s.saved_brush_library()));
+    assert!(next.select_brush(at.set, at.index));
+    assert_eq!(of(&next), Some(42.3));
 }
 
 /// The studio's preview and test pad draw the cut by hand, so what the canvas lays is pinned here:

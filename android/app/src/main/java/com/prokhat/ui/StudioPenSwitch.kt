@@ -1,7 +1,6 @@
 package com.prokhat.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.prokhat.store.ProKhatPrefsStore
@@ -28,90 +27,74 @@ internal fun brushAt(place: StudioLibraryBrush, sets: List<BrushSetInfo>): Brush
     }
 }
 
-/**
- * The studio's pen. With [nib] the canvas's slot for it holds its harakat nib instead, which stands
- * in for [library]'s brush, or for the pen itself at [mainWidthPx].
- */
+/** The studio's pen, and the brush a harakat nib of a [libraryWidthPx] main pen was taken up over. */
 data class StudioPenInUse(
     val pen: ArabicCalligraphyBrushUi,
-    val mainWidthPx: Float,
-    val nib: Boolean,
-    val library: StudioLibraryBrush? = null
+    val library: StudioLibraryBrush? = null,
+    val libraryWidthPx: Float = 0f
 )
 
 /** What the switch needs of the canvas. All of it is the paint tool's, whichever tool is in hand. */
 internal interface StudioCanvas {
     fun paintWidthPx(): Float
+    /** The width of the main pen the brush in hand stands in for, none if it is no harakat nib. */
+    fun nibOf(): Float?
     /** None while the paint tool holds the studio's own pen. */
     fun libraryBrush(): StudioLibraryBrush?
-    fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float): Boolean
+    fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float, nibOf: Float?): Boolean
     /** False if the library no longer has it. */
     fun choose(brush: StudioLibraryBrush): Boolean
 }
 
 /**
- * The one-tap switch between the main qalam and its harakat nib. The canvas keeps the pen in hand
- * from one artwork to the next, so what it is and what to go back to are kept with it.
+ * The one-tap switch between the main qalam and its harakat nib. The brush in hand says whether it
+ * is a nib, and of how wide a pen, so it stays true however brushes are chosen, moved or copied.
+ * The pen's own settings are kept here, from one artwork to the next.
  */
 internal class StudioPenSwitch(
     private val canvas: StudioCanvas,
     private val store: ProKhatPrefsStore,
     fallback: ArabicCalligraphyBrushUi
 ) {
-    private val kept = store.loadStudioPen()
+    private var kept by mutableStateOf(store.loadStudioPen() ?: StudioPenInUse(fallback))
 
-    var pen by mutableStateOf(kept?.pen ?: fallback)
+    val pen: ArabicCalligraphyBrushUi get() = kept.pen
+    /** The main pen's width while its harakat nib is in hand. */
+    var nibOfPx by mutableStateOf(canvas.nibOf())
         private set
-    /** The main qalam's width while the harakat nib is in hand. */
-    var mainWidthPx by mutableFloatStateOf(kept?.mainWidthPx ?: fallback.defaultSizePx)
-        private set
-
-    // What the slot holds is apart from whether it is in hand: a library brush chosen over the nib
-    // leaves it there, to be chosen again.
-    private var nib by mutableStateOf(kept?.nib == true)
-    private var library = kept?.library
-    private var slotInHand by mutableStateOf(canvas.libraryBrush() == null)
-
-    val harakat: Boolean get() = nib && slotInHand
+    val harakat: Boolean get() = nibOfPx != null
 
     fun apply(next: ArabicCalligraphyBrushUi): Boolean = applyMain(next, next.defaultSizePx)
 
     fun useHarakat(widthPx: Float) {
         brushChanged()
-        val from = if (harakat) library else canvas.libraryBrush()
-        val main = if (harakat) mainWidthPx else canvas.paintWidthPx()
+        val main = nibOfPx ?: canvas.paintWidthPx()
+        val from = if (harakat) replaced() else canvas.libraryBrush()
         val cut = pen.copy(spacingPct = minOf(pen.spacingPct, 1.2f), velocityInkDepletion = 0f)
-        if (!canvas.apply(cut, widthPx)) return
-        nib = true
-        library = from
-        mainWidthPx = main
-        keep()
+        if (canvas.apply(cut, widthPx, main)) keep(StudioPenInUse(pen, from, main))
     }
 
     fun toggle(harakatWidthPx: Float) {
         brushChanged()
-        if (!harakat) return useHarakat(harakatWidthPx)
-        if (library?.let(canvas::choose) == true) brushChanged() else applyMain(pen, mainWidthPx)
+        val main = nibOfPx ?: return useHarakat(harakatWidthPx)
+        if (replaced()?.let(canvas::choose) == true) brushChanged() else applyMain(pen, main)
     }
 
     /** The paint tool may have been given another brush. */
     fun brushChanged() {
-        slotInHand = canvas.libraryBrush() == null
+        nibOfPx = canvas.nibOf()
     }
 
-    private fun applyMain(next: ArabicCalligraphyBrushUi, widthPx: Float): Boolean {
-        if (!canvas.apply(next, widthPx)) return false
-        pen = next
-        nib = false
-        library = null
-        mainWidthPx = widthPx
-        keep()
-        return true
-    }
+    /** The brush this nib was taken up over. One of another width is another library's. */
+    private fun replaced() = kept.library.takeIf { nibOfPx?.let { abs(it - kept.libraryWidthPx) < 0.01f } == true }
 
-    private fun keep() {
+    private fun applyMain(next: ArabicCalligraphyBrushUi, widthPx: Float): Boolean =
+        canvas.apply(next, widthPx, null).also { if (it) keep(StudioPenInUse(next)) }
+
+    private fun keep(now: StudioPenInUse) {
+        kept = now
         brushChanged()
-        store.saveStudioPen(StudioPenInUse(pen, mainWidthPx, nib, library))
+        store.saveStudioPen(now)
     }
 }
 

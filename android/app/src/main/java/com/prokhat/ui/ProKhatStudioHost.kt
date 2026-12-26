@@ -133,13 +133,16 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         object : StudioCanvas {
             override fun paintWidthPx() = session.prokhatWidth()
 
+            override fun nibOf() = session.prokhatNibOf()
+
             override fun libraryBrush() = session.prokhatLibraryBrush()?.let { placeOf(it, vm.brushSets) }
 
-            override fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float): Boolean {
+            override fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float, nibOf: Float?): Boolean {
                 val single = CalligraphyBrushSetUi("live", "", "", false, listOf(pen))
                 val data = JSONObject(prefsStore.exportBrushSetToJson(single)).getJSONArray("brushes").getJSONObject(0)
                     .put("width", widthPx.toDouble()).put("azimuth", azimuthWeight(pen).toDouble())
                     .put("id", pen.nibId ?: pen.factoryId ?: pen.id)
+                nibOf?.let { data.put("nibOf", it.toDouble()) }
                 val ok = vm.applyStudioQalam(data.toString())
                 if (!ok) notice("Unable to apply pen")
                 return ok
@@ -157,8 +160,9 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         StudioPenSwitch(canvas, prefsStore, brushSets.firstOrNull()?.brushes?.firstOrNull()
             ?: factoryDefaultArabicBrushes().first())
     }
-    // (with the tool: held down, one takes the other's brush, and the brush shown stays the same)
-    LaunchedEffect(vm.currentBrush, vm.tool) { pens.brushChanged() }
+    // (a tool held down takes another's brush, and another library's may be as this one's: the brush
+    // shown stays the same)
+    LaunchedEffect(vm.currentBrush, vm.tool, vm.size) { pens.brushChanged() }
 
     var dockOnLeft by remember { mutableStateOf(prefsStore.loadDockOnLeft()) }
     var customGridPresets by remember { mutableStateOf(prefsStore.loadCustomGridPresets()) }
@@ -173,7 +177,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     }
     val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasPixels
     val paintWidthPx = remember(vm.size, vm.currentBrush, vm.tool) { session.prokhatWidth() }
-    val activeMainBrushSizePx = if (pens.harakat) pens.mainWidthPx else paintWidthPx
+    val activeMainBrushSizePx = pens.nibOfPx ?: paintWidthPx
     val harakatSizePx = (activeMainBrushSizePx * 0.38f).coerceAtLeast(3f)
     val papers = remember { builtInAharPaperPresets() }
     var activePaper by remember { mutableStateOf<AharPaperPreset?>(null) }
