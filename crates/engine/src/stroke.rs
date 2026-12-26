@@ -580,7 +580,7 @@ impl Extras {
             roundness_jitter: [unit("roundness_jitter_y"), unit("roundness_jitter_x")],
             speed_size: both("speed_size"),
             speed_opacity: both("speed_opacity"),
-            qalam_turn: b.extra.get("prokhat_turn").copied().unwrap_or(1.0),
+            qalam_turn: qalam_turn(b),
             speed_spacing: unit("speed_spacing"),
             stabilization: unit("stabilization"),
             flip_x: unit("flip_x") >= 0.5,
@@ -1230,6 +1230,11 @@ pub fn pen_turn(azimuth: f32) -> f32 {
     azimuth - std::f32::consts::FRAC_PI_2
 }
 
+/// The share of the pen's turn a brush's stamps take: all of it, unless a studio qalam blends it.
+fn qalam_turn(brush: &Brush) -> f32 {
+    brush.extra.get("prokhat_turn").copied().unwrap_or(1.0)
+}
+
 /// How a pen held over the canvas is turned (radians): the way it leans, as a sample's azimuth,
 /// and its barrel (0 for one that doesn't say).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1252,7 +1257,7 @@ pub fn hover_angle(brush: &Brush, heading: Option<f32>, pen: Option<HeldPen>, vi
     let mut own = shape.rotation;
     if let Some(pen) = pen {
         if shape.follow_azimuth && pen.azimuth.is_finite() {
-            own += pen_turn(pen.azimuth);
+            own += pen_turn(pen.azimuth) * qalam_turn(brush);
         }
         // a barrel turning stamps from where it was as the stroke begins turns a first stamp none
         let from_start = brush.setting("relative_to_stroke") >= 0.5;
@@ -2367,7 +2372,7 @@ impl StrokeBuilder {
         }
     }
 
-    fn push(&mut self, s: Sample, out: &mut Vec<Stamp>) {
+    fn push(&mut self, mut s: Sample, out: &mut Vec<Stamp>) {
         self.now_ms = s.time_ms;
         let pen = self.pointer.has_pressure();
         // the samples at the tuned rate this one stands for (one if it came with the last's time,
@@ -2394,6 +2399,12 @@ impl StrokeBuilder {
         }
         // (a lean or direction not a number taken for none, whoever handed the sample in)
         let plain = |v: f32| if v.is_finite() { v } else { 0.0 };
+        // (a share of the pen's turn would jump where its direction wraps round: counted on past)
+        if pen && self.extras.qalam_turn < 1.0 {
+            use std::f32::consts::TAU;
+            s.azimuth = plain(s.azimuth);
+            s.azimuth -= self.last_sample.map_or(0.0, |last| ((s.azimuth - last.azimuth) / TAU).round() * TAU);
+        }
         let (tilt, azimuth) = if pen { (plain(s.tilt), plain(s.azimuth)) } else { (0.0, 0.0) };
         let roll = if pen && s.roll.is_finite() { s.roll } else { 0.0 };
         // a brush turned by the barrel notes where it was as the stroke began
@@ -6637,6 +6648,47 @@ mod tests {
         // a finger tells no way: the brush's own turn alone, as before
         for angle in laid(Pointer::Finger, 0.0) {
             assert!(off(angle, 0.0) < 1e-4, "a finger: {angle}");
+        }
+    }
+
+    #[test]
+    fn a_blended_qalam_turns_by_its_share_past_straight_down_and_hovers_so() {
+        use std::f32::consts::{FRAC_PI_2, PI, TAU};
+        for share in [0.18, 0.34, 1.0] {
+            let mut b = plain();
+            b.set_setting("shape_rotation", 0.0);
+            b.set_setting("input_style", 1.0);
+            b.shape.rotation = 0.0;
+            b.extra.insert("prokhat_turn".into(), share);
+            // the pen's direction goes on from 160 to 200 degrees, told as the platform wraps it
+            let way = |i: u32| (160.0 + i as f32).to_radians();
+            let told = |i: u32| if way(i) > PI { way(i) - TAU } else { way(i) };
+            let at = |i: u32| Sample {
+                azimuth: told(i),
+                ..Sample::at(Vec2::new(i as f32 * 8.0, 0.0), 1.0, f64::from(i) * 8.0)
+            };
+            let samples: Vec<Sample> = (0..=40).map(at).collect();
+            let shown = StrokeBuilder::new(b.clone(), 10.0, Pointer::Stylus).preview(&samples);
+            // and as it is drawn, a few samples at a time
+            let mut drawn = StrokeBuilder::new(b.clone(), 10.0, Pointer::Stylus);
+            for some in samples.chunks(3) {
+                drawn.add(some);
+            }
+            for stamps in [&shown[..], &drawn.placed_stamps()[..]] {
+                assert!(stamps.len() > 20, "{}", stamps.len());
+                for two in stamps.windows(2) {
+                    let step = wrapped(two[1].angle - two[0].angle).abs();
+                    assert!(step < 0.1, "{share}: a stamp turned {} degrees", step.to_degrees());
+                }
+                let last = stamps[stamps.len() - 1].angle;
+                assert!(wrapped(last - (way(40) - FRAC_PI_2) * share).abs() < 0.1, "{share}: ended at {last}");
+            }
+            for azimuth in [0.0, 1.0, -2.0] {
+                let laid = StrokeBuilder::new(b.clone(), 10.0, Pointer::Stylus)
+                    .preview(&[Sample { azimuth, ..Sample::at(Vec2::new(0.0, 0.0), 1.0, 0.0) }]);
+                let hovering = hover_angle(&b, None, Some(HeldPen { azimuth, roll: 0.0 }), 0.0);
+                assert!(wrapped(laid[0].angle - hovering).abs() < 1e-4, "{share}: hovers {hovering}");
+            }
         }
     }
 

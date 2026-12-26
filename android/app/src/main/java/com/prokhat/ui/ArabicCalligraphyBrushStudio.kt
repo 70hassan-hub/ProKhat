@@ -224,7 +224,8 @@ fun ArabicCalligraphyBrushStudioScreen(
                 else s.copy(brushes = s.brushes.map { if (it.id == updated.id) updated else it })
             }
         )
-        onSelectActiveBrush(updated)
+        // Reset is on every card, not only on the pen being edited.
+        if (updated.id == editingBrush?.id) onSelectActiveBrush(updated)
     }
 
     fun duplicateBrushToSet(source: ArabicCalligraphyBrushUi, targetSetId: String) {

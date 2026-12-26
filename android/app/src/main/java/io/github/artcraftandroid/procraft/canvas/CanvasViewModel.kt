@@ -6206,6 +6206,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The canvas's size, pixels. */
+    /** [canvasSize] as last read, for what is laid out by it: a crop undone or made again changes it too. */
+    var canvasPixels by mutableStateOf(0 to 0)
+        private set
+
     fun canvasSize(): Pair<Int, Int> = session?.info()?.let { it.width.toInt() to it.height.toInt() } ?: (0 to 0)
 
     fun beginCrop() = startCrop(reset = false)
@@ -11332,6 +11336,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshFlags() {
         val info = session?.info() ?: return
+        canvasPixels = info.width.toInt() to info.height.toInt()
         canUndo = info.canUndo
         canRedo = info.canRedo
         hasSelection = session?.hasSelection() ?: false

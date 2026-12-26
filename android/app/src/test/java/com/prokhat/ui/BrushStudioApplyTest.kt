@@ -64,6 +64,16 @@ class BrushStudioApplyTest {
         assertEquals("b", applied.id)
     }
 
+    @Test fun resettingAnotherCardLeavesThePenOnShowToApply() {
+        val edited = stock.first().copy(angleDeg = 50f)
+        sets = listOf(sets[0].copy(brushes = listOf(edited) + stock.drop(1)))
+        show()
+        compose.onNodeWithText("Reset").performClick()
+        compose.waitForIdle()
+        assertEquals(stock.first(), sets[0].brushes.first())
+        assertEquals(stock[1].id, applied.id)
+    }
+
     @Test fun savedGridsReplaceTheFileWhole() {
         val store = ProKhatPrefsStore(RuntimeEnvironment.getApplication())
         val layers = listOf(defaultLayerFor(GridOverlayType.HARAKAT_GUIDE))

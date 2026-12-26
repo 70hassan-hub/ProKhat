@@ -12,6 +12,8 @@ import com.prokhat.ui.MPencilPrefs
 import com.prokhat.ui.QalamAngleMode
 import com.prokhat.ui.StackOverlayLayer
 import com.prokhat.ui.StackPresetEntry
+import com.prokhat.ui.StudioLibraryBrush
+import com.prokhat.ui.StudioPenInUse
 import com.prokhat.ui.defaultCalligraphyBrushSets
 import com.prokhat.ui.factoryDefaultArabicBrushes
 import org.json.JSONArray
@@ -112,6 +114,33 @@ class ProKhatPrefsStore(context: Context) {
         tmp.writeText(arr.toString(2), Charsets.UTF_8)
         check(tmp.renameTo(uiBrushSetsFile))
     }
+
+    /** The pen last put on the canvas, which the canvas itself keeps between artworks. */
+    fun saveStudioPen(p: StudioPenInUse) {
+        val o = JSONObject()
+            .put("pen", encodeBrushSet(CalligraphyBrushSetUi("live", "", "", false, listOf(p.pen))))
+            .put("mainWidth", p.mainWidthPx.toDouble())
+            .put("nib", p.nib)
+        p.library?.let {
+            o.put("librarySet", it.set).put("librarySetNth", it.setNth)
+                .put("libraryBrush", it.brush).put("libraryIndex", it.index)
+        }
+        prefs.edit().putString("studio_pen_in_use", o.toString()).apply()
+    }
+
+    fun loadStudioPen(): StudioPenInUse? = runCatching {
+        val o = JSONObject(prefs.getString("studio_pen_in_use", null) ?: return null)
+        val width = o.getDouble("mainWidth").toFloat()
+        require(width.isFinite() && width > 0f)
+        StudioPenInUse(
+            pen = requireNotNull(decodeBrushSet(o.getJSONObject("pen"))).brushes.single(),
+            mainWidthPx = width,
+            nib = o.getBoolean("nib"),
+            library = if (!o.has("libraryBrush")) null else
+                StudioLibraryBrush(o.getString("librarySet"), o.getInt("librarySetNth"),
+                    o.getString("libraryBrush"), o.getInt("libraryIndex"))
+        )
+    }.getOrNull()
 
     fun exportBrushSetToJson(set: CalligraphyBrushSetUi): String =
         encodeBrushSet(set).toString(2)

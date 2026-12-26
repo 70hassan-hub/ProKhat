@@ -34,4 +34,59 @@ class GuideGeometryPenLeanTest {
         val byHand = guide.copy(syncToActiveQalam = false)
         assertEquals(30f, syncStackToActiveQalam(listOf(byHand), 64f).single().nuqtaPx)
     }
+
+    @Test fun aLatticeLineByACornerIsWhole() {
+        // 2048 page, 24 px at 54 degrees, line 10: past a corner by less than a float can tell.
+        val turned = Math.toRadians(54.0)
+        for (k in listOf(-10, 10)) {
+            val m = -(kotlin.math.sin(turned) / kotlin.math.cos(turned)).toFloat()
+            val (a, b) = requireNotNull(clipIsoLine(m, k * 24f / kotlin.math.cos(turned).toFloat(), 921.6f, 860.16f))
+            assertTrue((b - a).getDistance() > 2100f)
+        }
+        // 2160 page, 36 px at 62 degrees, line 12.
+        val angle = Math.toRadians(62.0)
+        val slope = -(kotlin.math.sin(angle) / kotlin.math.cos(angle)).toFloat()
+        val step = 36f / kotlin.math.cos(angle).toFloat()
+        val half = 2160f * defaultLayerFor(GridOverlayType.NUQTA_PROPORTIONAL).widthFraction / 2f
+        for (k in listOf(-12, 12)) {
+            val (a, b) = requireNotNull(clipIsoLine(slope, k * step, half, half)) { "line $k" }
+            assertTrue("line $k is ${(b - a).getDistance()} long", (b - a).getDistance() > 1500f)
+        }
+        // And no line anywhere is a stub where a longer one lies.
+        for (deg in 30..75) for (size in 20..60 step 2) {
+            val turn = Math.toRadians(deg.toDouble())
+            val m = -tan(turn).toFloat()
+            val c = size / kotlin.math.cos(turn).toFloat()
+            val most = kotlin.math.ceil((half + half * abs(m)) / c).toInt()
+            for (k in -most..most) {
+                // How far the line is from the middle says whether it crosses the square.
+                val off = abs(k * size.toFloat())
+                val reach = half * (kotlin.math.sin(turn) + kotlin.math.cos(turn)).toFloat()
+                val line = clipIsoLine(m, k * c, half, half)
+                if (off < reach - 1f) assertNotNull("$deg, $size, $k", line)
+                val inner = half * abs(kotlin.math.sin(turn) - kotlin.math.cos(turn)).toFloat()
+                if (off < inner) assertTrue("$deg, $size, $k", (line!!.second - line.first).getDistance() > 2f * half - 1f)
+            }
+        }
+    }
+
+    @Test fun aPortraitGoldenSpiralIsTheLandscapeOneOnItsSide() {
+        val wide = goldenSpiralPoints(1618f, 1000f, false, false)
+        val tall = goldenSpiralPoints(1000f, 1618f, false, false)
+        assertEquals(7 * 17, wide.size)
+        assertEquals(wide.size, tall.size)
+        for ((a, b) in wide.zip(tall)) {
+            assertEquals(a.x, b.y, 0.01f)
+            assertEquals(a.y, b.x, 0.01f)
+        }
+        // Of any proportions it is one line, as on a 9:16 page.
+        for ((w, h) in listOf(918f to 1632f, 1632f to 918f, 1000f to 1500f, 1000f to 1990f, 1000f to 1000f)) {
+            val points = goldenSpiralPoints(w, h, false, false)
+            assertTrue(points.size >= 17)
+            for ((p, q) in points.zipWithNext()) assertTrue("$w x $h", (p - q).getDistance() < 100f)
+        }
+        val flipped = goldenSpiralPoints(1000f, 1618f, true, false)
+        assertEquals(-tall[20].x, flipped[20].x, 0.01f)
+        assertEquals(tall[20].y, flipped[20].y, 0.01f)
+    }
 }
