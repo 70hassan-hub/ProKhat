@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.prokhatGridSvg
 import io.github.artcraftandroid.procraft.core.prokhatMarkSvg
 import kotlinx.coroutines.*
@@ -128,14 +129,40 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     val svg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml"), ::write)
     val pack = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::write)
     var brushSets by remember { mutableStateOf(prefsStore.loadBrushSets()) }
-    var activeBrush by remember {
-        mutableStateOf(
-            brushSets.firstOrNull()?.brushes?.firstOrNull()
-                ?: factoryDefaultArabicBrushes().first()
-        )
-    }
-    var isHarakatMode by remember { mutableStateOf(false) }
+    val canvas = remember(vm, session) {
+        object : StudioCanvas {
+            override fun paintWidthPx() = session.prokhatWidth()
 
+            override fun nibOf() = session.prokhatNibOf()
+
+            override fun libraryBrush() = session.prokhatLibraryBrush()?.let { placeOf(it, vm.brushSets) }
+
+            override fun apply(pen: ArabicCalligraphyBrushUi, widthPx: Float, nibOf: Float?): Boolean {
+                val single = CalligraphyBrushSetUi("live", "", "", false, listOf(pen))
+                val data = JSONObject(prefsStore.exportBrushSetToJson(single)).getJSONArray("brushes").getJSONObject(0)
+                    .put("width", widthPx.toDouble()).put("azimuth", azimuthWeight(pen).toDouble())
+                    .put("id", pen.nibId ?: pen.factoryId ?: pen.id)
+                nibOf?.let { data.put("nibOf", it.toDouble()) }
+                val ok = vm.applyStudioQalam(data.toString())
+                if (!ok) notice("Unable to apply pen")
+                return ok
+            }
+
+            override fun choose(brush: StudioLibraryBrush): Boolean {
+                val found = brushAt(brush, vm.brushSets) ?: return false
+                vm.select(ToolKind.PAINT)
+                vm.chooseBrush(found)
+                return true
+            }
+        }
+    }
+    val pens = remember(canvas) {
+        StudioPenSwitch(canvas, prefsStore, brushSets.firstOrNull()?.brushes?.firstOrNull()
+            ?: factoryDefaultArabicBrushes().first())
+    }
+    // (a tool held down takes another's brush, and another library's may be as this one's: the brush
+    // shown stays the same)
+    LaunchedEffect(vm.currentBrush, vm.tool, vm.size) { pens.brushChanged() }
 
     var dockOnLeft by remember { mutableStateOf(prefsStore.loadDockOnLeft()) }
     var customGridPresets by remember { mutableStateOf(prefsStore.loadCustomGridPresets()) }
@@ -145,11 +172,12 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     var selectedGhostId by remember { mutableStateOf<String?>(null) }
 
 
-    var originalWidth by remember { mutableFloatStateOf(activeBrush.defaultSizePx) }
-    var editing by remember { mutableStateOf(activeBrush) }
-    val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasSize()
-    val activeMainBrushSizePx = if (isHarakatMode) originalWidth else
-        remember(vm.size, vm.currentBrush) { session.prokhatWidth(vm.size) }
+    var editing by remember {
+        mutableStateOf(brushSets.flatMap { it.brushes }.firstOrNull { it.id == pens.pen.id } ?: pens.pen)
+    }
+    val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasPixels
+    val paintWidthPx = remember(vm.size, vm.currentBrush, vm.tool) { session.prokhatWidth() }
+    val activeMainBrushSizePx = pens.nibOfPx ?: paintWidthPx
     val harakatSizePx = (activeMainBrushSizePx * 0.38f).coerceAtLeast(3f)
     val papers = remember { builtInAharPaperPresets() }
     var activePaper by remember { mutableStateOf<AharPaperPreset?>(null) }
@@ -180,31 +208,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             }
         }
     }
-    fun applyPen(brush: ArabicCalligraphyBrushUi, width: Float): Boolean {
-        val azimuth = when (brush.angleMode) {
-            QalamAngleMode.FIXED_QATTAH -> 0f
-            QalamAngleMode.AZIMUTH_BLENDED -> brush.azimuthBlendWeight
-            QalamAngleMode.AZIMUTH_FOLLOW -> 1f
-        }
-        val single = CalligraphyBrushSetUi("live", "", "", false, listOf(brush))
-        val data = JSONObject(prefsStore.exportBrushSetToJson(single)).getJSONArray("brushes").getJSONObject(0)
-            .put("width", width.toDouble()).put("azimuth", azimuth.toDouble())
-            .put("id", brush.nibId ?: brush.factoryId ?: brush.id)
-        val ok = vm.applyStudioQalam(data.toString())
-        if (!ok) notice("Unable to apply pen")
-        return ok
-    }
-    fun useHarakat(px: Float) {
-        if (!isHarakatMode) originalWidth = activeMainBrushSizePx
-        if (applyPen(activeBrush.copy(spacingPct = minOf(activeBrush.spacingPct, 1.2f), velocityInkDepletion = 0f), px))
-            isHarakatMode = true
-    }
-    fun toggleMainVsHarakatQalam() {
-        if (isHarakatMode) {
-            if (applyPen(activeBrush, originalWidth)) isHarakatMode = false
-        } else useHarakat(harakatSizePx)
-    }
-    val shortcut by rememberUpdatedState<() -> Unit> { toggleMainVsHarakatQalam() }
+    val shortcut by rememberUpdatedState<() -> Unit> { pens.toggle(harakatSizePx) }
     DisposableEffect(available, expanded) {
         if (available && expanded) vm.qalamShortcut = { shortcut() }
         onDispose { vm.qalamShortcut = null }
@@ -295,15 +299,15 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                 StudioPillTab("×", false) { activeDrawer = none; expanded = false }
                 // One-Tap Main Qalam <-> Harakat Qalam Switcher
                 FilledTonalButton(
-                    onClick = ::toggleMainVsHarakatQalam,
+                    onClick = { pens.toggle(harakatSizePx) },
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isHarakatMode) Color(0xFFDF8856) else Color(0xFF28304C),
-                        contentColor = if (isHarakatMode) Color(0xFF191D35) else Color(0xFFF6EBD6)
+                        containerColor = if (pens.harakat) Color(0xFFDF8856) else Color(0xFF28304C),
+                        contentColor = if (pens.harakat) Color(0xFF191D35) else Color(0xFFF6EBD6)
                     )
                 ) {
                     Text(
-                        text = if (isHarakatMode) "$labelHarakatMode ${harakatSizePx.roundToInt()}px"
-                        else "${activeBrush.nameAr} ${activeMainBrushSizePx.roundToInt()}px",
+                        text = if (pens.harakat) "$labelHarakatMode ${paintWidthPx.roundToInt()}px"
+                        else "${pens.pen.nameAr} ${activeMainBrushSizePx.roundToInt()}px",
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -373,12 +377,9 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                         Text(editing.nameAr, Modifier.weight(1f), color = Color.White)
                         TextButton(onClick = { nativeBrushes.launch(arrayOf("*/*")) }) { Text("Import .brushset → Library") }
                         TextButton(onClick = { activeDrawer = none }) { Text("Close · إغلاق") }
-                        Button(onClick = {
-                            if (applyPen(editing, editing.defaultSizePx)) {
-                                activeBrush = editing
-                                isHarakatMode = false
-                                activeDrawer = none
-                            }
+                        // An emptied set has no pen on show to apply.
+                        Button(enabled = brushSets.any { set -> set.brushes.any { it.id == editing.id } }, onClick = {
+                            if (pens.apply(editing)) activeDrawer = none
                         }) { Text("Apply · تطبيق") }
                     }
                     ArabicCalligraphyBrushStudioScreen(brushSets, editing.id, ::persistAndSetBrushes,
@@ -429,7 +430,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                             harakatGhosts = emptyList()
                             selectedGhostId = null
                         },
-                        onSwitchToMatchedHarakatBrush = ::useHarakat,
+                        onSwitchToMatchedHarakatBrush = pens::useHarakat,
                         onExportHarakatSvg = { mark ->
                             saveVector(mark.id) { prokhatMarkSvg(mark.id, activeMainBrushSizePx) }
                         }

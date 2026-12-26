@@ -12,6 +12,8 @@ import com.prokhat.ui.MPencilPrefs
 import com.prokhat.ui.QalamAngleMode
 import com.prokhat.ui.StackOverlayLayer
 import com.prokhat.ui.StackPresetEntry
+import com.prokhat.ui.StudioLibraryBrush
+import com.prokhat.ui.StudioPenInUse
 import com.prokhat.ui.defaultCalligraphyBrushSets
 import com.prokhat.ui.factoryDefaultArabicBrushes
 import org.json.JSONArray
@@ -112,6 +114,29 @@ class ProKhatPrefsStore(context: Context) {
         tmp.writeText(arr.toString(2), Charsets.UTF_8)
         check(tmp.renameTo(uiBrushSetsFile))
     }
+
+    /** The pen last put on the canvas, which the canvas itself keeps between artworks. */
+    fun saveStudioPen(p: StudioPenInUse) {
+        val o = JSONObject()
+            .put("pen", encodeBrushSet(CalligraphyBrushSetUi("live", "", "", false, listOf(p.pen))))
+        p.library?.let {
+            o.put("librarySet", it.set).put("librarySetNth", it.setNth)
+                .put("libraryBrush", it.brush).put("libraryIndex", it.index)
+                .put("libraryWidth", p.libraryWidthPx.toDouble())
+        }
+        prefs.edit().putString("studio_pen_in_use", o.toString()).apply()
+    }
+
+    fun loadStudioPen(): StudioPenInUse? = runCatching {
+        val o = JSONObject(prefs.getString("studio_pen_in_use", null) ?: return null)
+        StudioPenInUse(
+            pen = requireNotNull(decodeBrushSet(o.getJSONObject("pen"))).brushes.single(),
+            library = if (!o.has("libraryBrush")) null else
+                StudioLibraryBrush(o.getString("librarySet"), o.getInt("librarySetNth"),
+                    o.getString("libraryBrush"), o.getInt("libraryIndex")),
+            libraryWidthPx = o.optDouble("libraryWidth", 0.0).toFloat()
+        )
+    }.getOrNull()
 
     fun exportBrushSetToJson(set: CalligraphyBrushSetUi): String =
         encodeBrushSet(set).toString(2)
@@ -227,7 +252,10 @@ class ProKhatPrefsStore(context: Context) {
                 put("layers", layerArr)
             })
         }
-        gridPresetsFile.writeText(root.toString(2), Charsets.UTF_8)
+        // A half-written file would load as no grids at all.
+        val tmp = File(dataDir, "${gridPresetsFile.name}.tmp")
+        tmp.writeText(root.toString(2), Charsets.UTF_8)
+        check(tmp.renameTo(gridPresetsFile))
     }
 
     fun loadCustomGridPresets(): List<StackPresetEntry> {

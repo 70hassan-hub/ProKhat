@@ -228,6 +228,31 @@ pub struct RoundedRectGuide {
     pub is_accent: bool,
 }
 
+impl RoundedRectGuide {
+    /// The nearest point on the outline, on a side or on a corner arc.
+    pub fn closest(&self, x: f32, y: f32) -> (f32, f32) {
+        let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        let (lx, ly) = (dx * cos + dy * sin, dy * cos - dx * sin);
+        let (hw, hh) = (self.width.abs() * 0.5, self.height.abs() * 0.5);
+        let r = self.corner_radius.clamp(0.0, hw.min(hh));
+        // One quadrant is enough: the outline is symmetric about both axes.
+        let (ax, ay) = (lx.abs(), ly.abs());
+        let (ix, iy) = (hw - r, hh - r);
+        let (qx, qy) = if ax > ix && ay > iy {
+            let (ox, oy) = (ax - ix, ay - iy);
+            let d = ox.hypot(oy);
+            (ix + ox * r / d, iy + oy * r / d)
+        } else if ax - hw > ay - hh {
+            (hw, ay.min(iy))
+        } else {
+            (ax.min(ix), hh)
+        };
+        let (qx, qy) = (qx.copysign(lx), qy.copysign(ly));
+        (self.cx + qx * cos - qy * sin, self.cy + qx * sin + qy * cos)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PolylineGuide {
     pub points: Vec<(f32, f32)>,
@@ -237,10 +262,23 @@ pub struct PolylineGuide {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverlayGeometry {
     pub primary_lines: Vec<LineSegment>,
+    /// Stronger lines, in the layer's line colour.
     pub accent_lines: Vec<LineSegment>,
+    /// Stronger lines, in the layer's accent colour.
+    pub accent_colored_lines: Vec<LineSegment>,
+    /// The Modulor's blue series.
+    pub blue_lines: Vec<LineSegment>,
     pub circles: Vec<CircleGuide>,
     pub rounded_rects: Vec<RoundedRectGuide>,
     pub polylines: Vec<PolylineGuide>,
+}
+
+impl OverlayGeometry {
+    /// Every straight line, whatever its colour.
+    pub fn lines(&self) -> impl Iterator<Item = &LineSegment> {
+        self.primary_lines.iter().chain(&self.accent_lines)
+            .chain(&self.accent_colored_lines).chain(&self.blue_lines)
+    }
 }
 
 impl OverlayStack {
@@ -820,10 +858,10 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             let right = hw - mx;
             let top = -hh + my;
             let bottom = hh - my;
-            geom.accent_lines.push(tf.line(left, top, right, top));
-            geom.accent_lines.push(tf.line(right, top, right, bottom));
-            geom.accent_lines.push(tf.line(right, bottom, left, bottom));
-            geom.accent_lines.push(tf.line(left, bottom, left, top));
+            geom.accent_colored_lines.push(tf.line(left, top, right, top));
+            geom.accent_colored_lines.push(tf.line(right, top, right, bottom));
+            geom.accent_colored_lines.push(tf.line(right, bottom, left, bottom));
+            geom.accent_colored_lines.push(tf.line(left, bottom, left, top));
 
             // Column module edges
             let col_w = (inner_w - gx * (cols.saturating_sub(1) as f32)) / (cols as f32);
@@ -865,7 +903,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             while y <= hh + 0.01 {
                 let seg = tf.line(-hw, y, hw, y);
                 if idx % major == 0 {
-                    geom.accent_lines.push(seg);
+                    geom.accent_colored_lines.push(seg);
                 } else {
                     geom.primary_lines.push(seg);
                 }
@@ -969,8 +1007,8 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                 for _ in 0..n {
                     let x = -hw + w * ratio;
                     let y = -hh + h * ratio;
-                    geom.accent_lines.push(tf.line(x, -hh, x, hh));
-                    geom.accent_lines.push(tf.line(-hw, y, hw, y));
+                    geom.accent_colored_lines.push(tf.line(x, -hh, x, hh));
+                    geom.accent_colored_lines.push(tf.line(-hw, y, hw, y));
                     ratio /= PHI;
                 }
             }
@@ -981,8 +1019,8 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                 for _ in 0..n {
                     let x = hw - w * ratio;
                     let y = hh - h * ratio;
-                    geom.primary_lines.push(tf.line(x, -hh, x, hh));
-                    geom.primary_lines.push(tf.line(-hw, y, hw, y));
+                    geom.blue_lines.push(tf.line(x, -hh, x, hh));
+                    geom.blue_lines.push(tf.line(-hw, y, hw, y));
                     ratio /= PHI;
                 }
             }
@@ -1054,13 +1092,14 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             }
 
             if *show_reciprocals {
-                // Perpendicular reciprocals dropped from corners to the opposite main diagonal
-                let aspect = w / h;
-                let rx = (h / aspect).min(w);
-                geom.accent_lines.push(tf.line(-hw, -hh, -hw + rx, hh));
-                geom.accent_lines.push(tf.line(hw, -hh, hw - rx, hh));
-                geom.accent_lines.push(tf.line(-hw, hh, -hw + rx, -hh));
-                geom.accent_lines.push(tf.line(hw, hh, hw - rx, -hh));
+                // From each corner, perpendicular to the opposite main diagonal. It
+                // leaves through the longer side: top or bottom, or left or right
+                // on a portrait page.
+                let (rx, ry) = if w >= h { (h * h / w, h) } else { (w, w * w / h) };
+                geom.accent_colored_lines.push(tf.line(-hw, -hh, -hw + rx, -hh + ry));
+                geom.accent_colored_lines.push(tf.line(hw, -hh, hw - rx, -hh + ry));
+                geom.accent_colored_lines.push(tf.line(-hw, hh, -hw + rx, hh - ry));
+                geom.accent_colored_lines.push(tf.line(hw, hh, hw - rx, hh - ry));
             }
         }
 
@@ -1238,7 +1277,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                 // 2. Writing Baseline (Khatt al-Asas), Ascender (Alif), & Descender lines
                 if *show_script_lines {
                     if base_y >= -hh && base_y <= hh {
-                        geom.accent_lines.push(tf.line(-hw, base_y, hw, base_y));
+                        geom.accent_colored_lines.push(tf.line(-hw, base_y, hw, base_y));
                     }
                     if alif_top_y >= -hh && alif_top_y <= hh {
                         geom.accent_lines.push(tf.line(-hw, alif_top_y, hw, alif_top_y));
@@ -1303,7 +1342,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                                 && y2 >= band_top - 0.5 && y2 <= band_bot + 0.5
                                 && (x1 - x2).abs() > 1.0
                             {
-                                geom.accent_lines.push(tf.line(x1, y1, x2, y2));
+                                geom.accent_colored_lines.push(tf.line(x1, y1, x2, y2));
                             }
                             anchor_x -= pitch_x;
                         }
@@ -1355,7 +1394,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             }
 
             let slant_rad = fatha_slant_deg.clamp(25.0, 60.0).to_radians();
-            let tan_slant = slant_rad.tan();
+            let tan_slant = slant_rad.tan().max(0.2);
             let slant_step_x = (s_main * 2.2).max(24.0);
 
             for base_y in baselines {
@@ -1366,39 +1405,46 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                 let lower_top = (base_y + dot_h * 0.45).clamp(-hh, hh);
                 let lower_bot = (base_y + desc_h + lo_h * 0.35).min(hh);
 
-                if *show_upper_band {
-                    geom.accent_lines.push(tf.line(-hw, upper_top, hw, upper_top));
+                // A band pushed off the guide is not drawn, so it has no lines either.
+                if *show_upper_band && upper_bot > upper_top + 2.0 {
+                    geom.accent_colored_lines.push(tf.line(-hw, upper_top, hw, upper_top));
                     geom.primary_lines.push(tf.line(-hw, upper_mid, hw, upper_mid));
-                    geom.accent_lines.push(tf.line(-hw, upper_bot, hw, upper_bot));
+                    geom.accent_colored_lines.push(tf.line(-hw, upper_bot, hw, upper_bot));
 
-                    if *show_slant_guides && upper_bot > upper_top + 2.0 {
+                    if *show_slant_guides {
                         let band_h = upper_bot - upper_top;
-                        let dx = band_h / tan_slant.max(0.2);
+                        let dx = band_h / tan_slant;
                         let mut x = -hw;
                         while x <= hw + dx {
                             let x1 = x.clamp(-hw, hw);
                             let x2 = (x - dx).clamp(-hw, hw);
                             if (x1 - x2).abs() > 1.0 {
-                                geom.primary_lines.push(tf.line(x1, upper_top, x2, upper_bot));
+                                // Cut at a side edge, not bent towards it.
+                                let y1 = upper_top + (x - x1) * tan_slant;
+                                let y2 = upper_top + (x - x2) * tan_slant;
+                                geom.primary_lines.push(tf.line(x1, y1, x2, y2));
                             }
                             x += slant_step_x;
                         }
                     }
                 }
 
-                if *show_lower_band {
-                    geom.accent_lines.push(tf.line(-hw, lower_top, hw, lower_top));
-                    geom.accent_lines.push(tf.line(-hw, lower_bot, hw, lower_bot));
+                if *show_lower_band && lower_bot > lower_top + 2.0 {
+                    geom.accent_colored_lines.push(tf.line(-hw, lower_top, hw, lower_top));
+                    geom.accent_colored_lines.push(tf.line(-hw, lower_bot, hw, lower_bot));
 
-                    if *show_slant_guides && lower_bot > lower_top + 2.0 {
+                    if *show_slant_guides {
                         let band_h = lower_bot - lower_top;
-                        let dx = band_h / tan_slant.max(0.2);
+                        let dx = band_h / tan_slant;
                         let mut x = -hw;
                         while x <= hw + dx {
                             let x1 = x.clamp(-hw, hw);
                             let x2 = (x - dx).clamp(-hw, hw);
                             if (x1 - x2).abs() > 1.0 {
-                                geom.primary_lines.push(tf.line(x1, lower_top, x2, lower_bot));
+                                // Cut at a side edge, not bent towards it.
+                                let y1 = lower_top + (x - x1) * tan_slant;
+                                let y2 = lower_top + (x - x2) * tan_slant;
+                                geom.primary_lines.push(tf.line(x1, y1, x2, y2));
                             }
                             x += slant_step_x;
                         }
@@ -1443,17 +1489,17 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             // Double-line Jadwal border (outer + inner)
             let ox = (hw - margin).max(12.0);
             let oy = (hh - margin).max(12.0);
-            geom.accent_lines.push(tf.line(-ox, -oy, ox, -oy));
-            geom.accent_lines.push(tf.line(ox, -oy, ox, oy));
-            geom.accent_lines.push(tf.line(ox, oy, -ox, oy));
-            geom.accent_lines.push(tf.line(-ox, oy, -ox, -oy));
+            geom.accent_colored_lines.push(tf.line(-ox, -oy, ox, -oy));
+            geom.accent_colored_lines.push(tf.line(ox, -oy, ox, oy));
+            geom.accent_colored_lines.push(tf.line(ox, oy, -ox, oy));
+            geom.accent_colored_lines.push(tf.line(-ox, oy, -ox, -oy));
 
             let ix = (ox - gap).max(8.0);
             let iy = (oy - gap).max(8.0);
-            geom.accent_lines.push(tf.line(-ix, -iy, ix, -iy));
-            geom.accent_lines.push(tf.line(ix, -iy, ix, iy));
-            geom.accent_lines.push(tf.line(ix, iy, -ix, iy));
-            geom.accent_lines.push(tf.line(-ix, iy, -ix, -iy));
+            geom.accent_colored_lines.push(tf.line(-ix, -iy, ix, -iy));
+            geom.accent_colored_lines.push(tf.line(ix, -iy, ix, iy));
+            geom.accent_colored_lines.push(tf.line(ix, iy, -ix, iy));
+            geom.accent_colored_lines.push(tf.line(-ix, iy, -ix, -iy));
 
             // Center symmetry crosshairs inside the Lawha mat
             geom.primary_lines.push(tf.line(-ix, 0.0, ix, 0.0));
@@ -1544,8 +1590,17 @@ fn snap_single_layer(layer: &OverlayLayer, x: f32, y: f32) -> (f32, f32) {
     let mut best_dist = layer.snap_radius_px;
     let mut best = (x, y);
 
-    for seg in geom.primary_lines.iter().chain(geom.accent_lines.iter()) {
+    for seg in geom.lines() {
         let (px, py, dist) = project_point_to_segment(x, y, *seg);
+        if dist < best_dist {
+            best_dist = dist;
+            best = (px, py);
+        }
+    }
+
+    for r in &geom.rounded_rects {
+        let (px, py) = r.closest(x, y);
+        let dist = (px - x).hypot(py - y);
         if dist < best_dist {
             best_dist = dist;
             best = (px, py);
@@ -1568,6 +1623,9 @@ fn snap_single_layer(layer: &OverlayLayer, x: f32, y: f32) -> (f32, f32) {
 
     best
 }
+
+/// The Modulor's blue series, as `GridOverlayStack.kt` draws it.
+const MODULOR_BLUE: &str = "#5FA8FF";
 
 /// Exports all visible layers in the overlay stack into a single multi-group SVG file.
 pub fn export_stack_svg(stack: &OverlayStack, canvas_w: u32, canvas_h: u32) -> String {
@@ -1593,25 +1651,19 @@ pub fn export_stack_svg(stack: &OverlayStack, canvas_w: u32, canvas_h: u32) -> S
 
         svg.push_str(&format!("  <g id=\"{safe_id}\" fill=\"none\">\n"));
 
-        if !geom.primary_lines.is_empty() {
-            svg.push_str(&format!(
-                "    <g stroke=\"{main_hex}\" stroke-opacity=\"{op:.3}\" stroke-width=\"{sw:.2}\">\n"
-            ));
-            for l in &geom.primary_lines {
-                svg.push_str(&format!(
-                    "      <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" />\n",
-                    l.x1, l.y1, l.x2, l.y2
-                ));
+        for (lines, col, opacity, width) in [
+            (&geom.primary_lines, main_hex.as_str(), op, sw),
+            (&geom.accent_lines, main_hex.as_str(), accent_op, sw * 1.25),
+            (&geom.accent_colored_lines, accent_hex.as_str(), accent_op, sw * 1.25),
+            (&geom.blue_lines, MODULOR_BLUE, accent_op, sw * 1.25),
+        ] {
+            if lines.is_empty() {
+                continue;
             }
-            svg.push_str("    </g>\n");
-        }
-
-        if !geom.accent_lines.is_empty() {
             svg.push_str(&format!(
-                "    <g stroke=\"{main_hex}\" stroke-opacity=\"{accent_op:.3}\" stroke-width=\"{:.2}\">\n",
-                sw * 1.25
+                "    <g stroke=\"{col}\" stroke-opacity=\"{opacity:.3}\" stroke-width=\"{width:.2}\">\n"
             ));
-            for l in &geom.accent_lines {
+            for l in lines {
                 svg.push_str(&format!(
                     "      <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" />\n",
                     l.x1, l.y1, l.x2, l.y2
@@ -1770,29 +1822,20 @@ fn build_nuqta_diamond_polyline(
 
 /// Clips `y = slope * x + intercept` against `[-hw..hw] x [-hh..hh]`.
 fn clip_line_to_rect(slope: f32, intercept: f32, hw: f32, hh: f32) -> Option<((f32, f32), (f32, f32))> {
-    let mut hits = Vec::with_capacity(4);
-
-    // Left / right edges
-    for x in [-hw, hw] {
-        let y = slope * x + intercept;
-        if y >= -hh - 1e-3 && y <= hh + 1e-3 {
-            hits.push((x, y.clamp(-hh, hh)));
-        }
-    }
-    // Top / bottom edges
-    if slope.abs() > 1e-6 {
-        for y in [-hh, hh] {
-            let x = (y - intercept) / slope;
-            if x > -hw + 1e-3 && x < hw - 1e-3 {
-                hits.push((x, y));
-            }
-        }
-    }
-
-    if hits.len() < 2 {
+    // Clipped along x, so a line through a corner is neither lost nor counted twice.
+    let (mut from, mut to) = (-hw, hw);
+    if slope.abs() > 1e-5 {
+        let (a, b) = ((-hh - intercept) / slope, (hh - intercept) / slope);
+        from = from.max(a.min(b));
+        to = to.min(a.max(b));
+    } else if intercept.abs() > hh {
         return None;
     }
-    Some((hits[0], hits[hits.len() - 1]))
+    if to - from < 1e-3 {
+        return None;
+    }
+    let at = |x: f32| (x, (slope * x + intercept).clamp(-hh, hh));
+    Some((at(from), at(to)))
 }
 
 /// Approximates a classic quarter-circle Fibonacci Golden Spiral inside the rectangle.
@@ -1804,13 +1847,17 @@ fn build_golden_spiral_points(
     flip_v: bool,
     quarter_turns: usize,
 ) -> Vec<(f32, f32)> {
-    let mut x0 = -w * 0.5;
-    let mut y0 = -h * 0.5;
-    let mut rw = w;
-    let mut rh = h;
+    // The first square is cut from the width. On a portrait page the spiral is
+    // laid out on its side, then mirrored about the diagonal.
+    let portrait = h > w;
+    let (mut rw, mut rh) = if portrait { (h, w) } else { (w, h) };
+    let mut x0 = -rw * 0.5;
+    let mut y0 = -rh * 0.5;
+    let mut end = None;
     let mut pts = Vec::with_capacity(quarter_turns * 16 + 1);
 
     let map_pt = |lx: f32, ly: f32| -> (f32, f32) {
+        let (lx, ly) = if portrait { (ly, lx) } else { (lx, ly) };
         let fx = if flip_h { -lx } else { lx };
         let fy = if flip_v { -ly } else { ly };
         tf.to_canvas(fx, fy)
@@ -1851,22 +1898,29 @@ fn build_golden_spiral_points(
             }
         };
 
+        // Squares cut from a page of other proportions stop meeting: the spiral ends there.
+        let at = |a: f32| (cx + sq * a.cos(), cy + sq * a.sin());
+        let start = at(start_angle);
+        if end.is_some_and(|e: (f32, f32)| (e.0 - start.0).hypot(e.1 - start.1) > 0.5) {
+            break;
+        }
+        end = Some(at(start_angle + FRAC_PI_2));
+
         let segs = 16;
         for i in 0..=segs {
             if step > 0 && i == 0 {
                 continue;
             }
             let a = start_angle + FRAC_PI_2 * (i as f32 / segs as f32);
-            let lx = cx + sq * a.cos();
-            let ly = cy + sq * a.sin();
+            let (lx, ly) = at(a);
             pts.push(map_pt(lx, ly));
         }
     }
 
     // Fallback diagonal if box was degenerate
     if pts.is_empty() {
-        pts.push(map_pt(-w * 0.5, -h * 0.5));
-        pts.push(map_pt(w * 0.5, h * 0.5));
+        pts.push(map_pt(x0, y0));
+        pts.push(map_pt(-x0, -y0));
     }
     let _ = (FRAC_1_SQRT_2, SQRT_2);
     pts
@@ -1927,6 +1981,162 @@ mod tests {
         assert!((g.primary_lines[0].x1 - g.primary_lines[0].x2).abs() < 0.01);
         layer.kind = OverlayKind::ConstructionPlate { plate_id: 0 };
         assert!(generate_layer_geometry(&layer).primary_lines.is_empty());
+    }
+
+    fn test_layer(w: f32, h: f32, kind: OverlayKind) -> OverlayLayer {
+        OverlayLayer {
+            id: "t".into(), name: "T".into(), visible: true, locked: true,
+            snap_enabled: true, snap_radius_px: 8., style: OverlayStyle::default(),
+            transform: OverlayTransform { center_x: 0., center_y: 0., width_px: w,
+                height_px: h, rotation_deg: 0. },
+            kind,
+        }
+    }
+
+    #[test]
+    fn harakat_slants_keep_their_angle_at_the_page_edges() {
+        let harakat = |slants| OverlayKind::HarakatGuide {
+            main_qalam_px: 42., harakat_qalam_ratio: 0.38, alif_nuqtas: 7, descender_nuqtas: 3,
+            upper_band_nuqtas: 2.5, lower_band_nuqtas: 2., fatha_slant_deg: 38.,
+            show_upper_band: true, show_lower_band: true, show_slant_guides: slants,
+            show_ratio_ruler: false, repeat_rows: false,
+        };
+        let g = generate_layer_geometry(&test_layer(1000., 1400., harakat(true)));
+        let slants: Vec<_> = g.primary_lines.iter().filter(|l| l.y1 != l.y2).collect();
+        assert!(slants.len() > 20);
+        // Some guides must still start or end on a side edge.
+        assert!(slants.iter().any(|l| l.x1 == 500.));
+        assert!(slants.iter().any(|l| l.x2 == -500.));
+        for l in slants {
+            let deg = (l.y2 - l.y1).atan2(l.x1 - l.x2).to_degrees();
+            assert!((deg - 38.).abs() < 0.1, "{deg} in {l:?}");
+        }
+        let plain = generate_layer_geometry(&test_layer(1000., 1400., harakat(false)));
+        assert!(plain.primary_lines.iter().all(|l| l.y1 == l.y2));
+    }
+
+    #[test]
+    fn a_harakat_band_off_the_guide_has_no_lines() {
+        let harakat = |main, alif| OverlayKind::HarakatGuide {
+            main_qalam_px: main, harakat_qalam_ratio: 0.38, alif_nuqtas: alif, descender_nuqtas: 3,
+            upper_band_nuqtas: 2.5, lower_band_nuqtas: 2., fatha_slant_deg: 38.,
+            show_upper_band: true, show_lower_band: true, show_slant_guides: false,
+            show_ratio_ruler: false, repeat_rows: false,
+        };
+        let bands = |main, alif| {
+            generate_layer_geometry(&test_layer(907.2, 907.2, harakat(main, alif))).lines().count()
+        };
+        assert_eq!(bands(42., 7), 5);
+        // The upper band is above the guide, then the lower one is below it too.
+        assert_eq!(bands(120., 7), 2);
+        assert_eq!(bands(120., 12), 0);
+    }
+
+    #[test]
+    fn exported_lines_keep_the_colours_drawn() {
+        let mut layer = test_layer(1000., 800., OverlayKind::Modulor {
+            steps: 4, show_red_series: true, show_blue_series: true,
+        });
+        layer.style.color_rgba = [10, 20, 30, 255];
+        layer.style.accent_rgba = [200, 100, 50, 255];
+        let count = |layer: &OverlayLayer, col: &str| {
+            let svg = export_stack_svg(&OverlayStack { layers: vec![layer.clone()] }, 1000, 800);
+            svg.split("<g ").filter(|g| g.starts_with(&format!("stroke=\"{col}\"")))
+                .map(|g| g.matches("<line ").count()).sum::<usize>()
+        };
+        let (line, accent) = ("#0A141E", "#C86432");
+        assert_eq!([line, accent, MODULOR_BLUE].map(|c| count(&layer, c)), [4, 8, 8]);
+        layer.kind = OverlayKind::CalligraphyLawha {
+            outer_margin_ratio: 0.12, jadwal_gap_px: 18., show_shamsa_medallion: false,
+            shamsa_radius_ratio: 0.36, show_corner_ticks: false,
+        };
+        assert_eq!([line, accent, MODULOR_BLUE].map(|c| count(&layer, c)), [6, 8, 0]);
+        // Whatever its colour, a line is still magnetic: the first red one is at x = 118.
+        layer.kind = OverlayKind::Modulor { steps: 2, show_red_series: true, show_blue_series: false };
+        let (x, _) = snap_single_layer(&layer, 121., 20.);
+        assert!((x - 118.03).abs() < 0.1, "{x}");
+    }
+
+    #[test]
+    fn a_portrait_golden_spiral_is_the_landscape_one_on_its_side() {
+        let spiral = |w, h| generate_layer_geometry(&test_layer(w, h, OverlayKind::GoldenRatio {
+            show_phi_grid: false, show_spiral: true, flip_horizontal: false, flip_vertical: false,
+        })).polylines.remove(0).points;
+        let (wide, tall) = (spiral(1618., 1000.), spiral(1000., 1618.));
+        assert_eq!(wide.len(), 7 * 16 + 1);
+        assert_eq!(tall.len(), wide.len());
+        for (a, b) in wide.iter().zip(&tall) {
+            assert!((a.0 - b.1).abs() < 0.01 && (a.1 - b.0).abs() < 0.01, "{a:?} {b:?}");
+        }
+        assert!(tall.iter().all(|p| p.0.abs() <= 500.1 && p.1.abs() <= 809.1));
+        // Of any proportions it is one line, its steps never longer than its largest arc's.
+        for (w, h) in [(918., 1632.), (1632., 918.), (1000., 1500.), (1000., 1333.), (1000., 1990.), (1000., 1000.)] {
+            let points = spiral(w, h);
+            assert!(points.len() >= 17);
+            for pair in points.windows(2) {
+                let step = (pair[0].0 - pair[1].0).hypot(pair[0].1 - pair[1].1);
+                assert!(step < 100., "{w}x{h}: {step} between {pair:?}");
+            }
+        }
+        assert_eq!(spiral(1080., 1920.).len(), 3 * 16 + 1);
+    }
+
+    #[test]
+    fn a_line_past_a_corner_is_whole() {
+        // 2048 page, 24 px at 54 degrees, line 10.
+        let (sin, cos) = 54f32.to_radians().sin_cos();
+        let (hw, hh) = (2048. * 0.45, 2048. * 0.42);
+        for k in [-10., 10.] {
+            let (a, b) = clip_line_to_rect(-sin / cos, k * 24. / cos, hw, hh).unwrap();
+            assert!((a.0 - b.0).hypot(a.1 - b.1) > 2100.);
+        }
+        assert!(clip_line_to_rect(1., 2001., 1000., 1000.).is_none());
+        assert!(clip_line_to_rect(0., 1001., 1000., 1000.).is_none());
+        assert_eq!(clip_line_to_rect(1., 0., 1000., 1000.), Some(((-1000., -1000.), (1000., 1000.))));
+    }
+
+    #[test]
+    fn reciprocals_cross_the_main_diagonals_at_right_angles() {
+        for (w, h) in [(1600., 900.), (900., 1600.), (1000., 1000.)] {
+            let g = generate_layer_geometry(&test_layer(w, h, OverlayKind::DynamicSymmetry {
+                show_rule_of_thirds: false, show_diagonals: true, show_reciprocals: true,
+            }));
+            let (main, cross) = (&g.accent_lines, &g.accent_colored_lines);
+            assert_eq!(main.len(), 2);
+            assert_eq!(cross.len(), 4);
+            for l in cross {
+                assert!([l.x1, l.x2].iter().all(|x| x.abs() <= w / 2. + 0.01));
+                assert!([l.y1, l.y2].iter().all(|y| y.abs() <= h / 2. + 0.01));
+                let (x, y) = (l.x2 - l.x1, l.y2 - l.y1);
+                let square = main.iter().any(|m| {
+                    let (u, v) = (m.x2 - m.x1, m.y2 - m.y1);
+                    ((x * u + y * v) / (x.hypot(y) * u.hypot(v))).abs() < 0.001
+                });
+                assert!(square, "{w}x{h}: {l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_rect_projection_follows_sides_corners_and_rotation() {
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 0.01;
+        let mut r = RoundedRectGuide { cx: 0., cy: 0., width: 200., height: 100.,
+            corner_radius: 20., rotation_deg: 0., is_accent: false };
+        assert!(near(r.closest(30., 55.), (30., 50.)));
+        assert!(near(r.closest(30., 45.), (30., 50.)));
+        assert!(near(r.closest(-93., 10.), (-100., 10.)));
+        // The corner is an arc about (80, 30), from both sides.
+        let c = 20. / 2f32.sqrt();
+        assert!(near(r.closest(100., 50.), (80. + c, 30. + c)));
+        assert!(near(r.closest(90., 40.), (80. + c, 30. + c)));
+        r.rotation_deg = 90.;
+        r.cx = 500.;
+        assert!(near(r.closest(445., 30.), (450., 30.)));
+        // The centre and a sharp corner still give a point on the outline.
+        r = RoundedRectGuide { cx: 0., corner_radius: 0., rotation_deg: 0., ..r };
+        assert!(near(r.closest(104., 53.), (100., 50.)));
+        let (x, y) = r.closest(0., 0.);
+        assert!(x.abs() < 0.01 && (y.abs() - 50.).abs() < 0.01);
     }
 
     #[test]
@@ -2039,8 +2249,7 @@ mod tests {
                 kind,
             };
             let g = generate_layer_geometry(&layer);
-            let total = g.primary_lines.len()
-                + g.accent_lines.len()
+            let total = g.lines().count()
                 + g.circles.len()
                 + g.rounded_rects.len()
                 + g.polylines.len();
@@ -2119,7 +2328,7 @@ mod tests {
         let geom = generate_layer_geometry(layer);
         // Must have sloped accent lines beyond strictly horizontal baselines
         let sloped = geom
-            .accent_lines
+            .accent_colored_lines
             .iter()
             .filter(|l| (l.y1 - l.y2).abs() > 2.0 && (l.x1 - l.x2).abs() > 2.0)
             .count();

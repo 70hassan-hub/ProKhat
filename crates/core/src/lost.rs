@@ -279,6 +279,8 @@ fn carry_over(st: &mut State, old: &mut State) {
     // the window and its frames
     if (st.doc.width(), st.doc.height()) == (old.doc.width(), old.doc.height()) {
         swap(&mut st.view, &mut old.view);
+        // (laid out for the page; of another size, the studio sends them again)
+        swap(&mut st.studio_guides, &mut old.studio_guides);
     }
     swap(&mut st.window_size, &mut old.window_size);
     swap(&mut st.wide_colour_allowed, &mut old.wide_colour_allowed);
@@ -612,6 +614,11 @@ mod tests {
         let layers = s.layers().len();
         let colour = s.color();
         let window = s.shared.lock().window_size;
+        // a studio guide strokes snap to: a line across at y = 32
+        s.prokhat_set_guides(r#"{"layers":[{"id":"g","name":"G","visible":true,"locked":true,"snap_enabled":true,"snap_radius_px":10,"transform":{"center_x":32,"center_y":32,"width_px":64,"height_px":64,"rotation_deg":0},"style":{"opacity":0.4,"stroke_width_px":1,"color_rgba":[255,240,220,255],"accent_rgba":[220,80,45,255]},"kind":{"type":"logo_construction","divisions":6,"show_construction_circles":false,"show_golden_circle":false}}]}"#.into());
+        let snapped = || crate::prokhat::snap(&s.shared.lock().studio_guides, procraft_engine::geom::Vec2::new(5.0, 30.0));
+        let before = snapped();
+        assert_ne!(before, procraft_engine::geom::Vec2::new(5.0, 30.0));
         lose(&s);
         s.shared.let_go_of_lost_canvas();
         let Ok(gpu) = Gpu::headless() else { return };
@@ -623,6 +630,7 @@ mod tests {
         assert_eq!(s.edits_saved(), None);
         assert_eq!(s.color(), colour);
         assert_eq!(s.shared.lock().window_size, window);
+        assert_eq!(snapped(), before, "guides still snap");
         // it draws
         stroke(&s, 30.0);
         assert!(contents(&s).iter().any(|px| px.iter().any(|&v| v != 0)));

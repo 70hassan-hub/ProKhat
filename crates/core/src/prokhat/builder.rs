@@ -89,7 +89,7 @@ pub(super) fn build(json:&str, width:u32, height:u32, gap:f32) -> Option<String>
         if !(0.0..=65536.).contains(&layer.transform.width_px)
             || !(0.0..=65536.).contains(&layer.transform.height_px) {return None;}
         let g=generate_layer_geometry(layer);
-        for l in g.primary_lines.iter().chain(&g.accent_lines) {
+        for l in g.lines() {
             s.line([l.x1.into(),l.y1.into()],[l.x2.into(),l.y2.into()]);
         }
         for l in g.polylines {

@@ -33,6 +33,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
@@ -246,6 +247,27 @@ fun defaultLayerFor(type: GridOverlayType): StackOverlayLayer = when (type) {
         strokeWidthPx = 2.0f,
         snapEnabled = false
     )
+}
+
+/** How far a line from a corner, perpendicular to the opposite main diagonal, runs across and down
+ *  before it leaves the page. The native guide geometry uses the same reach. */
+internal fun reciprocalReach(w: Float, h: Float): Pair<Float, Float> =
+    if (w >= h) h * h / w to h else w to w * w / h
+
+/** Parallel slants through a band, right to left going down. A side edge cuts a line short but
+ *  never changes its angle. The native guide geometry walks the same lines. */
+internal inline fun forEachSlant(
+    hw: Float, top: Float, bottom: Float, tan: Float, step: Float,
+    draw: (Float, Float, Float, Float) -> Unit
+) {
+    val dx = (bottom - top) / tan
+    var x = -hw
+    while (x <= hw + dx) {
+        val x1 = x.coerceIn(-hw, hw)
+        val x2 = (x - dx).coerceIn(-hw, hw)
+        if (kotlin.math.abs(x1 - x2) > 1f) draw(x1, top + (x - x1) * tan, x2, top + (x - x2) * tan)
+        x += step
+    }
 }
 
 /**
@@ -782,12 +804,11 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                     drawLine(symCol, Offset(-hw, -hh), Offset(hw, hh), strokeWidth = sw * 1.25f)
                 }
                 if (layer.symmetryReciprocals) {
-                    val aspect = w / h.coerceAtLeast(1f)
-                    val rx = (h / aspect).coerceAtMost(w)
-                    drawLine(accCol, Offset(-hw, -hh), Offset(-hw + rx, hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(hw, -hh), Offset(hw - rx, hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(-hw, hh), Offset(-hw + rx, -hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(hw, hh), Offset(hw - rx, -hh), strokeWidth = sw * 1.1f)
+                    val (rx, ry) = reciprocalReach(w, h)
+                    drawLine(accCol, Offset(-hw, -hh), Offset(-hw + rx, -hh + ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(hw, -hh), Offset(hw - rx, -hh + ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(-hw, hh), Offset(-hw + rx, hh - ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(hw, hh), Offset(hw - rx, hh - ry), strokeWidth = sw * 1.1f)
                 }
             }
 
@@ -1033,15 +1054,8 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                         drawLine(accCol, Offset(-hw, upperBot), Offset(hw, upperBot), strokeWidth = sw * 1.2f)
 
                         if (layer.harakatShowSlantGuides) {
-                            val dx = (upperBot - upperTop) / tanSlant
-                            var x = -hw
-                            while (x <= hw + dx) {
-                                val x1 = x.coerceIn(-hw, hw)
-                                val x2 = (x - dx).coerceIn(-hw, hw)
-                                if (kotlin.math.abs(x1 - x2) > 1f) {
-                                    drawLine(mainCol, Offset(x1, upperTop), Offset(x2, upperBot), strokeWidth = sw * 0.8f)
-                                }
-                                x += slantStepX
+                            forEachSlant(hw, upperTop, upperBot, tanSlant, slantStepX) { x1, y1, x2, y2 ->
+                                drawLine(mainCol, Offset(x1, y1), Offset(x2, y2), strokeWidth = sw * 0.8f)
                             }
                         }
                     }
@@ -1056,15 +1070,8 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                         drawLine(accCol, Offset(-hw, lowerBot), Offset(hw, lowerBot), strokeWidth = sw * 1.2f)
 
                         if (layer.harakatShowSlantGuides) {
-                            val dx = (lowerBot - lowerTop) / tanSlant
-                            var x = -hw
-                            while (x <= hw + dx) {
-                                val x1 = x.coerceIn(-hw, hw)
-                                val x2 = (x - dx).coerceIn(-hw, hw)
-                                if (kotlin.math.abs(x1 - x2) > 1f) {
-                                    drawLine(mainCol, Offset(x1, lowerTop), Offset(x2, lowerBot), strokeWidth = sw * 0.8f)
-                                }
-                                x += slantStepX
+                            forEachSlant(hw, lowerTop, lowerBot, tanSlant, slantStepX) { x1, y1, x2, y2 ->
+                                drawLine(mainCol, Offset(x1, y1), Offset(x2, y2), strokeWidth = sw * 0.8f)
                             }
                         }
                     }
@@ -1146,28 +1153,40 @@ private fun buildDiamondPath(cx: Float, cy: Float, halfS: Float, sinA: Float, co
     }
 }
 
-private fun clipIsoLine(slope: Float, intercept: Float, hw: Float, hh: Float): Pair<Offset, Offset>? {
-    val hits = ArrayList<Offset>(4)
-    for (x in floatArrayOf(-hw, hw)) {
-        val y = slope * x + intercept
-        if (y in (-hh - 0.5f)..(hh + 0.5f)) hits.add(Offset(x, y.coerceIn(-hh, hh)))
-    }
-    if (kotlin.math.abs(slope) > 1e-5f) {
-        for (y in floatArrayOf(-hh, hh)) {
-            val x = (y - intercept) / slope
-            if (x > -hw + 0.5f && x < hw - 0.5f) hits.add(Offset(x, y))
-        }
-    }
-    return if (hits.size >= 2) hits.first() to hits.last() else null
+/** As clip_line_to_rect in stack.rs, which strokes snap by. */
+internal fun clipIsoLine(slope: Float, intercept: Float, hw: Float, hh: Float): Pair<Offset, Offset>? {
+    // Clipped along x, so a line through a corner is neither lost nor counted twice.
+    var from = -hw
+    var to = hw
+    if (abs(slope) > 1e-5f) {
+        val a = (-hh - intercept) / slope
+        val b = (hh - intercept) / slope
+        from = maxOf(from, minOf(a, b))
+        to = minOf(to, maxOf(a, b))
+    } else if (abs(intercept) > hh) return null
+    if (to - from < 1e-3f) return null
+    fun at(x: Float) = Offset(x, (slope * x + intercept).coerceIn(-hh, hh))
+    return at(from) to at(to)
 }
 
-private fun buildComposeGoldenSpiralPath(w: Float, h: Float, flipH: Boolean, flipV: Boolean): Path {
-    val path = Path()
-    var x0 = -w * 0.5f
-    var y0 = -h * 0.5f
-    var rw = w
-    var rh = h
-    var started = false
+private fun buildComposeGoldenSpiralPath(w: Float, h: Float, flipH: Boolean, flipV: Boolean): Path =
+    Path().apply {
+        goldenSpiralPoints(w, h, flipH, flipV).forEachIndexed { i, p ->
+            if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+        }
+    }
+
+/** As build_golden_spiral_points in stack.rs. */
+internal fun goldenSpiralPoints(w: Float, h: Float, flipH: Boolean, flipV: Boolean): List<Offset> {
+    val points = ArrayList<Offset>()
+    var end: Offset? = null
+    // The first square is cut from the width. On a portrait page the spiral is
+    // laid out on its side, then mirrored about the diagonal.
+    val portrait = h > w
+    var rw = if (portrait) h else w
+    var rh = if (portrait) w else h
+    var x0 = -rw * 0.5f
+    var y0 = -rh * 0.5f
 
     for (step in 0 until 7) {
         val sq = min(rw, rh)
@@ -1178,20 +1197,20 @@ private fun buildComposeGoldenSpiralPath(w: Float, h: Float, flipH: Boolean, fli
             2 -> { val c = Triple(x0 + rw - sq, y0, 0f); rw -= sq; c }
             else -> { val c = Triple(x0 + sq, y0 + rh - sq, (PI / 2.0).toFloat()); rh -= sq; c }
         }
+        // Squares cut from a page of other proportions stop meeting: the spiral ends there.
+        fun at(a: Float) = Offset(cx + sq * cos(a), cy + sq * sin(a))
+        if (end?.let { (it - at(startAng)).getDistance() > 0.5f } == true) break
+        end = at(startAng + (PI / 2.0).toFloat())
         val segs = 16
         for (i in 0..segs) {
             val a = startAng + (PI / 2.0).toFloat() * (i / segs.toFloat())
-            val lx = (cx + sq * cos(a)) * if (flipH) -1f else 1f
-            val ly = (cy + sq * sin(a)) * if (flipV) -1f else 1f
-            if (!started) {
-                path.moveTo(lx, ly)
-                started = true
-            } else {
-                path.lineTo(lx, ly)
-            }
+            val (px, py) = at(a)
+            val lx = if (portrait) py else px
+            val ly = if (portrait) px else py
+            points += Offset(if (flipH) -lx else lx, if (flipV) -ly else ly)
         }
     }
-    return path
+    return points
 }
 
 /**
@@ -1462,7 +1481,7 @@ fun GridOverlayStackPanel(
                             }
                         }
                         LabeledSlider("Nuqta Size (Qalam Width)", cur.nuqtaPx, 10f..120f, "${cur.nuqtaPx.roundToInt()} px") {
-                            updateLayer(cur.copy(nuqtaPx = it))
+                            updateLayer(cur.copy(nuqtaPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Diamond Placing Angle (α)", cur.nuqtaPlacingAngleDeg, 30f..75f, "${cur.nuqtaPlacingAngleDeg.roundToInt()}°") {
                             updateLayer(cur.copy(nuqtaPlacingAngleDeg = it))
@@ -1522,7 +1541,7 @@ fun GridOverlayStackPanel(
                             }
                         }
                         LabeledSlider("Main Qalam Width", cur.harakatMainQalamPx, 10f..120f, "${cur.harakatMainQalamPx.roundToInt()} px") {
-                            updateLayer(cur.copy(harakatMainQalamPx = it))
+                            updateLayer(cur.copy(harakatMainQalamPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Harakat Qalam Ratio", cur.harakatQalamRatio, 0.25f..0.75f, "${(cur.harakatQalamRatio * 100).roundToInt()}% (${(cur.harakatMainQalamPx * cur.harakatQalamRatio).roundToInt()} px)") {
                             updateLayer(cur.copy(harakatQalamRatio = it))

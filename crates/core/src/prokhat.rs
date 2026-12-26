@@ -23,10 +23,32 @@ pub fn prokhat_grid_svg(json: String, width: u32, height: u32, sheet: bool) -> O
         l.name = l.name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     }
     Some(if sheet {
-        studio_grid::export_spec_sheet_svg(&stack, width, height, "ProKhat", "#F6EBD6", None)
+        studio_grid::export_spec_sheet_svg(&stack, width, height, "ProKhat", sheet_paper(&stack), None)
     } else {
         studio_grid::export_stack_svg(&stack, width, height)
     })
+}
+
+/// The paper the faintest visible guide stands out on most: the studio's navy under its light lines,
+/// ivory under ink, a slate where a stack has both.
+fn sheet_paper(stack: &studio_grid::OverlayStack) -> &'static str {
+    let light = |c: [u8; 3]| {
+        let [r, g, b] = c.map(|v| (f32::from(v) / 255.).powf(2.2));
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let papers = [("#191D35", [0x19, 0x1D, 0x35]), ("#F6EBD6", [0xF6, 0xEB, 0xD6]), ("#6B748B", [0x6B, 0x74, 0x8B])];
+    let faintest = |paper: [u8; 3]| {
+        stack.layers.iter().filter(|l| l.visible).map(|l| {
+            let [r, g, b, _] = l.style.color_rgba;
+            let ratio = light([r, g, b]) / light(paper);
+            ratio.max(1. / ratio)
+        }).fold(f32::INFINITY, f32::min)
+    };
+    let mut best = papers[0];
+    for paper in papers {
+        if faintest(paper.1) > faintest(best.1) { best = paper; }
+    }
+    best.0
 }
 
 #[uniffi::export]
@@ -70,13 +92,17 @@ pub(crate) fn snap(guides: &[Guide], p: Vec2) -> Vec2 {
             let t = (((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy).max(1e-8)).clamp(0.,1.);
             candidate(x+t*dx,y+t*dy);
         };
-        for l in g.primary_lines.iter().chain(&g.accent_lines) {
+        for l in g.lines() {
             segment(l.x1,l.y1,l.x2,l.y2);
         }
         for line in &g.polylines {
             for pair in line.points.windows(2) {
                 segment(pair[0].0,pair[0].1,pair[1].0,pair[1].1);
             }
+        }
+        for r in &g.rounded_rects {
+            let (x,y) = r.closest(p.x,p.y);
+            candidate(x,y);
         }
         for c in &g.circles {
             let (dx,dy) = (p.x-c.cx,p.y-c.cy);
@@ -118,10 +144,40 @@ fn near_segment_only() {
 }
 
 #[test]
+fn icon_keylines_are_magnetic() {
+    let raw = r#"{"id":"k","name":"K","visible":true,"locked":true,"snap_enabled":true,"snap_radius_px":10,"transform":{"center_x":540,"center_y":540,"width_px":1080,"height_px":1080,"rotation_deg":0},"style":{"opacity":0.4,"stroke_width_px":1,"color_rgba":[255,240,220,255],"accent_rgba":[220,80,45,255]},"kind":{"type":"icon_keylines","show_subgrid":false,"show_safe_circle":false,"show_keyline_rects":false,"corner_radius_ratio":0.2}}"#;
+    let layer: studio_grid::OverlayLayer = serde_json::from_str(raw).unwrap();
+    let grid = [Guide {geometry:studio_grid::generate_layer_geometry(&layer), radius:10.}];
+    // The 72/108 mask runs from 180 to 900. No line or circle passes near here.
+    let p = snap(&grid,Vec2::new(650.,186.));
+    assert!((p.x-650.).abs() < 0.01 && (p.y-180.).abs() < 0.01, "{p:?}");
+    let far = Vec2::new(650.,192.);
+    assert_eq!(snap(&grid,far),far);
+}
+
+#[test]
 fn grouped_and_sheet_export() {
     let raw = r#"{"layers":[{"id":"one","name":"Ink & gold","visible":true,"locked":true,"snap_enabled":false,"snap_radius_px":10,"transform":{"center_x":160,"center_y":100,"width_px":160,"height_px":160,"rotation_deg":0},"style":{"opacity":0.4,"stroke_width_px":1,"color_rgba":[255,240,220,255],"accent_rgba":[220,80,45,255]},"kind":{"type":"logo_construction","divisions":12,"show_construction_circles":true,"show_golden_circle":false}}]}"#;
     for sheet in [true,false] {
         let svg = prokhat_grid_svg(raw.into(),320,200,sheet).unwrap();
         assert!(svg.contains("<svg") && !svg.contains("Ink & gold"));
     }
+}
+
+#[test]
+fn a_spec_sheet_s_paper_is_never_its_lines_colour() {
+    let layer = |id: &str, visible: bool, c: [u8; 3]| format!(r#"{{"id":"{id}","name":"L","visible":{visible},"locked":true,"snap_enabled":false,"snap_radius_px":10,"transform":{{"center_x":160,"center_y":100,"width_px":160,"height_px":160,"rotation_deg":0}},"style":{{"opacity":0.4,"stroke_width_px":1,"color_rgba":[{},{},{},255],"accent_rgba":[223,136,86,255]}},"kind":{{"type":"logo_construction","divisions":12,"show_construction_circles":true,"show_golden_circle":false}}}}"#, c[0], c[1], c[2]);
+    let paper = |layers: &[String]| {
+        let svg = prokhat_grid_svg(format!(r#"{{"layers":[{}]}}"#, layers.join(",")), 320, 200, true).unwrap();
+        svg.split("fill=\"").nth(1).unwrap()[..7].to_owned()
+    };
+    // The studio's four swatches.
+    let (ivory, ink, copper, blue) = ([246, 235, 214], [17, 19, 24], [223, 136, 86], [95, 168, 255]);
+    for c in [ivory, copper, blue] {
+        assert_eq!(paper(&[layer("a", true, c)]), "#191D35");
+    }
+    assert_eq!(paper(&[layer("a", true, ink)]), "#F6EBD6");
+    // A hidden layer has no say; both kinds together are read on neither.
+    assert_eq!(paper(&[layer("a", true, ivory), layer("b", false, ink)]), "#191D35");
+    assert_eq!(paper(&[layer("a", true, ivory), layer("b", true, ink)]), "#6B748B");
 }

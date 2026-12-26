@@ -320,11 +320,33 @@ struct StudioPen {
     streamline: f32, azimuth: f32, pressure_size_amount: f32, pressure_gamma: f32,
     tilt_hairline_sensitivity: f32, velocity_ink_depletion: f32, flow: f32,
     wet_edge: f32, paper_grain: f32, width: f32,
+    /// The main qalam's width, for the harakat nib that stands in for it.
+    #[serde(default)]
+    nib_of: Option<f32>,
 }
 
 use crate::CanvasSession;
 const LIVE_SET: &str = "ProKhat Studio";
 const LIVE: &str = "Live Qalam";
+/// The live pen's stamp at the top of the size slider.
+const LIVE_MOST: f32 = 320.;
+
+/// A brush's own settings are read back from a file as 0 to 1, so the main pen's width is kept as a
+/// share of this many pixels.
+const NIB_OF_MOST: f32 = 4096.;
+
+/// Where the library has the studio's own pen: the one in hand, where its set was copied. A copy of
+/// the brush alone is the user's.
+fn live_slot(st: &crate::State) -> Option<(usize, usize)> {
+    let live = |s: usize, i: usize| st.library.get(s).is_some_and(|set| {
+        set.name == LIVE_SET && set.plugin.is_none()
+            && set.brushes.get(i).is_some_and(|b| b.name == LIVE && b.extra.contains_key("prokhat_live"))
+    });
+    let in_hand = st.brush_ref(crate::ToolKind::Paint);
+    if live(in_hand.0, in_hand.1) { return Some(in_hand); }
+    st.library.iter().enumerate()
+        .find_map(|(s,set)| (0..set.brushes.len()).find(|&i| live(s,i)).map(|i|(s,i)))
+}
 
 #[uniffi::export]
 impl CanvasSession {
@@ -341,17 +363,20 @@ impl CanvasSession {
             "qalam_nastaliq" => Cut::Fine,
             _ => Cut::Reed,
         };
-        let width = p.width.clamp(1., 256.);
+        let width = p.width.clamp(1., LIVE_MOST * FILL);
         let pen = Pen {name: LIVE, cut, angle:p.angle_deg.clamp(-180.,180.),
             thickness:p.aspect_ratio.clamp(0.035,1.), width,
             pressure:p.pressure_size_amount.clamp(0.,1.), smooth:p.streamline.clamp(0.,1.), tail:0.};
         let mut b = make(pen, cut.source());
-        b.max_size = 320.;
+        b.max_size = LIVE_MOST;
         b.spacing = (p.spacing_pct / 100.).clamp(0.005,0.12);
         b.flow = p.flow.clamp(0.01,1.);
         b.shape.follow_azimuth = p.azimuth > 0.;
         b.extra.insert("prokhat_turn".into(), p.azimuth.clamp(0.,1.));
         b.extra.insert("prokhat_live".into(),1.);
+        if let Some(main) = p.nib_of.filter(|w| w.is_finite() && *w > 0.) {
+            b.extra.insert("prokhat_nib_of".into(),(main / NIB_OF_MOST).min(1.));
+        }
         b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
         b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
         b.set_setting("pressure_bleed", p.wet_edge.clamp(0.,1.));
@@ -367,11 +392,7 @@ impl CanvasSession {
         let value = slider(&b,width);
         b.sliders = [Some([value,1.]);3];
         self.set_tool(crate::ToolKind::Paint);
-        let existing = self.shared.lock().library.iter().enumerate().find_map(|(s,set)| {
-            if set.name != LIVE_SET || set.plugin.is_some() {return None}
-            set.brushes.iter().position(|b| b.name == LIVE && b.extra.contains_key("prokhat_live"))
-                .map(|i|(s as u32,i as u32))
-        });
+        let existing = live_slot(&self.shared.lock()).map(|(s,i)|(s as u32,i as u32));
         let (s,i) = existing.unwrap_or_else(|| {
             let s = self.new_brush_set();
             self.rename_brush_set(s,LIVE_SET.into());
@@ -388,9 +409,27 @@ impl CanvasSession {
         true
     }
 
-    pub fn prokhat_width(&self, position: f32) -> f32 {
+    /// The width the paint tool's brush draws, whichever tool is in hand.
+    pub fn prokhat_width(&self) -> f32 {
         let st = self.shared.lock();
-        st.brush(st.tool).diameter(position.clamp(0.,1.)) * FILL
+        let paint = crate::ToolKind::Paint;
+        st.brush(paint).diameter(st.sliders(paint).size) * FILL
+    }
+
+    /// The width of the main qalam the paint tool's brush stands in for, none if it is no harakat nib.
+    /// The brush itself says so, wherever its set is moved, renamed or copied to.
+    pub fn prokhat_nib_of(&self) -> Option<f32> {
+        self.shared.lock().brush(crate::ToolKind::Paint).extra.get("prokhat_nib_of").map(|w| w * NIB_OF_MOST)
+    }
+
+    /// The library's brush the paint tool holds, none while it holds the studio's own pen.
+    pub fn prokhat_library_brush(&self) -> Option<crate::brushes::BrushInfo> {
+        let st = self.shared.lock();
+        let (set, index) = st.brush_ref(crate::ToolKind::Paint);
+        if live_slot(&st) == Some((set, index)) { return None; }
+        let name = st.brush_display_name((set, index))
+            .unwrap_or_else(|| crate::i18n::stock_brush_name(&st.brush(crate::ToolKind::Paint).name, false));
+        Some(crate::brushes::BrushInfo { set: set as u32, index: index as u32, name })
     }
 }
 
@@ -408,4 +447,92 @@ fn prokhat_slot_reuse() {
     assert!(next.load_brush_library(saved));
     assert!(next.prokhat_apply_pen(payload.into()));
     assert_eq!(next.brush_library().len(),n+1);
+}
+
+#[test]
+fn the_width_is_the_pen_s_whatever_tool_is_in_hand() {
+    let s = CanvasSession::new(128, 128);
+    let pen = |width: f32| format!(r#"{{"id":"qalam_thuluth","width":{width},"angleDeg":65,"aspectRatio":0.09,"spacingPct":1.4,"streamline":0.42,"azimuth":0,"pressureSizeAmount":0.16,"pressureGamma":0.95,"tiltHairlineSensitivity":0.35,"velocityInkDepletion":0.06,"flow":0.96,"wetEdge":0.14,"paperGrain":0.08}}"#);
+    assert_eq!(s.prokhat_library_brush(), Some(s.current_brush()));
+    for width in [42., 300.] {
+        assert!(s.prokhat_apply_pen(pen(width)));
+        for tool in [crate::ToolKind::Erase, crate::ToolKind::Smudge, crate::ToolKind::Paint] {
+            s.set_tool(tool);
+            if tool != crate::ToolKind::Paint { s.set_brush_size(0.9); }
+            assert!((s.prokhat_width() - width).abs() < 0.5, "{tool:?}: {}", s.prokhat_width());
+            assert_eq!(s.prokhat_library_brush(), None);
+        }
+    }
+    // The widest the slider gives comes back as wide.
+    s.set_brush_size(1.);
+    let most = s.prokhat_width();
+    assert!(s.prokhat_apply_pen(pen(most)));
+    assert!((s.prokhat_width() - most).abs() < 0.5, "{most} came back {}", s.prokhat_width());
+    // A copy kept of the pen is a brush of the user's.
+    let live = s.current_brush();
+    let copy = s.duplicate_brush(live.set, live.index).unwrap();
+    assert_eq!(s.prokhat_library_brush(), None);
+    assert!(s.select_brush(live.set, copy));
+    assert_eq!(s.prokhat_library_brush(), Some(s.current_brush()));
+    assert!(s.select_brush(1, 0));
+    let chosen = s.current_brush();
+    s.set_tool(crate::ToolKind::Erase);
+    assert_eq!(s.prokhat_library_brush(), Some(chosen));
+}
+
+#[test]
+fn a_harakat_nib_says_what_it_stands_in_for_wherever_its_set_goes() {
+    let s = CanvasSession::new(128, 128);
+    let pen = |width: f32, nib: &str| format!(r#"{{"id":"qalam_thuluth","width":{width},"angleDeg":65,"aspectRatio":0.09,"spacingPct":1.2,"streamline":0.42,"azimuth":0,"pressureSizeAmount":0.16,"pressureGamma":0.95,"tiltHairlineSensitivity":0.35,"velocityInkDepletion":0,"flow":0.96,"wetEdge":0.14,"paperGrain":0.08{nib}}}"#);
+    let of = |s: &CanvasSession| s.prokhat_nib_of().map(|w| (w * 100.).round() / 100.);
+    assert_eq!(s.prokhat_nib_of(), None);
+    assert!(s.prokhat_apply_pen(pen(42.3, "")));
+    assert_eq!(s.prokhat_nib_of(), None);
+    let nib = || pen(16.1, r#","nibOf":42.3"#);
+    assert!(s.prokhat_apply_pen(nib()));
+    assert_eq!(of(&s), Some(42.3));
+    // The set copied: the one in hand is still the studio's, and the next pen goes there.
+    let sets = s.brush_library().len();
+    s.duplicate_brush_set(s.current_brush().set).unwrap();
+    assert_eq!((of(&s), s.prokhat_library_brush()), (Some(42.3), None));
+    let held = s.current_brush();
+    assert!(s.prokhat_apply_pen(pen(42.3, "")));
+    assert_eq!((s.prokhat_nib_of(), s.current_brush()), (None, held));
+    assert_eq!(s.brush_library().len(), sets + 1);
+    // Renamed with the nib in hand, and saved and read again.
+    assert!(s.prokhat_apply_pen(nib()));
+    let at = s.current_brush();
+    assert!(s.rename_brush_set(at.set, "Mine".into()));
+    assert_eq!(of(&s), Some(42.3));
+    let next = CanvasSession::new(128, 128);
+    assert!(next.load_brush_library(s.saved_brush_library()));
+    assert!(next.select_brush(at.set, at.index));
+    assert_eq!(of(&next), Some(42.3));
+}
+
+/// The studio's preview and test pad draw the cut by hand, so what the canvas lays is pinned here:
+/// 40 degrees reaches down to the right, clockwise from the horizontal.
+#[test]
+fn a_studio_pen_s_angle_turns_its_cut_clockwise() {
+    let Some(s) = crate::tests::session(128, 128) else { return };
+    let payload = r#"{"id":"qalam_naskh","width":60,"angleDeg":40,"aspectRatio":0.12,"spacingPct":1.4,"streamline":0,"azimuth":0,"pressureSizeAmount":0,"pressureGamma":1,"tiltHairlineSensitivity":0,"velocityInkDepletion":0,"flow":1,"wetEdge":0,"paperGrain":0}"#;
+    assert!(s.prokhat_apply_pen(payload.into()));
+    s.stroke_begin(crate::PointerKind::Stylus, vec![crate::tests::sample(64., 64., 0.)]);
+    s.stroke_end(vec![crate::tests::sample(64., 64., 8.)]);
+    crate::tests::pixel(&s, 0, 0);
+    let mut held = s.shared.lock();
+    let st = &mut *held;
+    let px = st.canvas.as_mut().unwrap().read_composite(st.gpu.as_ref().unwrap()).unwrap();
+    let marks: Vec<(f32, f32)> = px.chunks(4).enumerate().filter(|(_, c)| c[0] < 128)
+        .map(|(i, _)| ((i % 128) as f32, (i / 128) as f32)).collect();
+    assert!(marks.len() > 50, "{} pixels", marks.len());
+    let n = marks.len() as f32;
+    let (cx, cy) = marks.iter().fold((0., 0.), |a, m| (a.0 + m.0 / n, a.1 + m.1 / n));
+    let (mut xx, mut yy, mut xy) = (0., 0., 0.);
+    for (x, y) in marks {
+        let (x, y) = (x - cx, y - cy);
+        (xx, yy, xy) = (xx + x * x, yy + y * y, xy + x * y);
+    }
+    let turned = (0.5 * (2. * xy).atan2(xx - yy)).to_degrees();
+    assert!((turned - 40.).abs() < 3., "{turned}");
 }
