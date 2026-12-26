@@ -227,7 +227,10 @@ class ProKhatPrefsStore(context: Context) {
                 put("layers", layerArr)
             })
         }
-        gridPresetsFile.writeText(root.toString(2), Charsets.UTF_8)
+        // A half-written file would load as no grids at all.
+        val tmp = File(dataDir, "${gridPresetsFile.name}.tmp")
+        tmp.writeText(root.toString(2), Charsets.UTF_8)
+        check(tmp.renameTo(gridPresetsFile))
     }
 
     fun loadCustomGridPresets(): List<StackPresetEntry> {

@@ -209,6 +209,9 @@ fun ArabicCalligraphyBrushStudioScreen(
     var filter by remember(currentSet.id) { mutableStateOf("") }
     val families = currentSet.brushes.groupBy(::family)
     val editingBrush = currentSet.brushes.firstOrNull { it.id == editingBrushId }
+        ?: currentSet.brushes.firstOrNull()
+    // Apply uses the host's pen. Changing, resetting or deleting a set or pen must move it too.
+    LaunchedEffect(editingBrush) { editingBrush?.let(onSelectActiveBrush) }
 
     var showNewSetDialog by remember { mutableStateOf(false) }
     var showResetAllDialog by remember { mutableStateOf(false) }
@@ -729,7 +732,7 @@ private fun QalamStrokePreviewRibbon(brush: ArabicCalligraphyBrushUi, modifier: 
         val halfNib = (size.height * 0.36f).coerceIn(4f, 12f)
         val angleRad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
         val dx = cos(angleRad) * halfNib
-        val dy = -sin(angleRad) * halfNib
+        val dy = sin(angleRad) * halfNib // clockwise, as the canvas turns the cut
         val thickness = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(1.5f)
         val inkColor = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
 
@@ -793,7 +796,7 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
             val halfNib = (brush.defaultSizePx * 0.36f).coerceIn(4f, 34f)
             val rad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
             val dx = cos(rad) * halfNib
-            val dy = -sin(rad) * halfNib
+            val dy = sin(rad) * halfNib // clockwise, as the canvas turns the cut
             val strokeW = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(2f)
             val ink = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
 

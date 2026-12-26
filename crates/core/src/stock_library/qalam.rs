@@ -409,3 +409,30 @@ fn prokhat_slot_reuse() {
     assert!(next.prokhat_apply_pen(payload.into()));
     assert_eq!(next.brush_library().len(),n+1);
 }
+
+/// The studio's preview and test pad draw the cut by hand, so what the canvas lays is pinned here:
+/// 40 degrees reaches down to the right, clockwise from the horizontal.
+#[test]
+fn a_studio_pen_s_angle_turns_its_cut_clockwise() {
+    let Some(s) = crate::tests::session(128, 128) else { return };
+    let payload = r#"{"id":"qalam_naskh","width":60,"angleDeg":40,"aspectRatio":0.12,"spacingPct":1.4,"streamline":0,"azimuth":0,"pressureSizeAmount":0,"pressureGamma":1,"tiltHairlineSensitivity":0,"velocityInkDepletion":0,"flow":1,"wetEdge":0,"paperGrain":0}"#;
+    assert!(s.prokhat_apply_pen(payload.into()));
+    s.stroke_begin(crate::PointerKind::Stylus, vec![crate::tests::sample(64., 64., 0.)]);
+    s.stroke_end(vec![crate::tests::sample(64., 64., 8.)]);
+    crate::tests::pixel(&s, 0, 0);
+    let mut held = s.shared.lock();
+    let st = &mut *held;
+    let px = st.canvas.as_mut().unwrap().read_composite(st.gpu.as_ref().unwrap()).unwrap();
+    let marks: Vec<(f32, f32)> = px.chunks(4).enumerate().filter(|(_, c)| c[0] < 128)
+        .map(|(i, _)| ((i % 128) as f32, (i / 128) as f32)).collect();
+    assert!(marks.len() > 50, "{} pixels", marks.len());
+    let n = marks.len() as f32;
+    let (cx, cy) = marks.iter().fold((0., 0.), |a, m| (a.0 + m.0 / n, a.1 + m.1 / n));
+    let (mut xx, mut yy, mut xy) = (0., 0., 0.);
+    for (x, y) in marks {
+        let (x, y) = (x - cx, y - cy);
+        (xx, yy, xy) = (xx + x * x, yy + y * y, xy + x * y);
+    }
+    let turned = (0.5 * (2. * xy).atan2(xx - yy)).to_degrees();
+    assert!((turned - 40.).abs() < 3., "{turned}");
+}

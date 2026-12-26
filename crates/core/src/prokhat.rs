@@ -78,6 +78,10 @@ pub(crate) fn snap(guides: &[Guide], p: Vec2) -> Vec2 {
                 segment(pair[0].0,pair[0].1,pair[1].0,pair[1].1);
             }
         }
+        for r in &g.rounded_rects {
+            let (x,y) = r.closest(p.x,p.y);
+            candidate(x,y);
+        }
         for c in &g.circles {
             let (dx,dy) = (p.x-c.cx,p.y-c.cy);
             let r = dx.hypot(dy);
@@ -115,6 +119,18 @@ fn near_segment_only() {
     assert_eq!(snap(&grid,Vec2::new(15.,6.)).y,4.);
     assert_eq!(snap(&grid,Vec2::new(32.,6.)).y,6.);
     assert_eq!(snap(&[],Vec2::new(15.,6.)).y,6.);
+}
+
+#[test]
+fn icon_keylines_are_magnetic() {
+    let raw = r#"{"id":"k","name":"K","visible":true,"locked":true,"snap_enabled":true,"snap_radius_px":10,"transform":{"center_x":540,"center_y":540,"width_px":1080,"height_px":1080,"rotation_deg":0},"style":{"opacity":0.4,"stroke_width_px":1,"color_rgba":[255,240,220,255],"accent_rgba":[220,80,45,255]},"kind":{"type":"icon_keylines","show_subgrid":false,"show_safe_circle":false,"show_keyline_rects":false,"corner_radius_ratio":0.2}}"#;
+    let layer: studio_grid::OverlayLayer = serde_json::from_str(raw).unwrap();
+    let grid = [Guide {geometry:studio_grid::generate_layer_geometry(&layer), radius:10.}];
+    // The 72/108 mask runs from 180 to 900. No line or circle passes near here.
+    let p = snap(&grid,Vec2::new(650.,186.));
+    assert!((p.x-650.).abs() < 0.01 && (p.y-180.).abs() < 0.01, "{p:?}");
+    let far = Vec2::new(650.,192.);
+    assert_eq!(snap(&grid,far),far);
 }
 
 #[test]

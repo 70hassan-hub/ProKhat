@@ -248,6 +248,27 @@ fun defaultLayerFor(type: GridOverlayType): StackOverlayLayer = when (type) {
     )
 }
 
+/** How far a line from a corner, perpendicular to the opposite main diagonal, runs across and down
+ *  before it leaves the page. The native guide geometry uses the same reach. */
+internal fun reciprocalReach(w: Float, h: Float): Pair<Float, Float> =
+    if (w >= h) h * h / w to h else w to w * w / h
+
+/** Parallel slants through a band, right to left going down. A side edge cuts a line short but
+ *  never changes its angle. The native guide geometry walks the same lines. */
+internal inline fun forEachSlant(
+    hw: Float, top: Float, bottom: Float, tan: Float, step: Float,
+    draw: (Float, Float, Float, Float) -> Unit
+) {
+    val dx = (bottom - top) / tan
+    var x = -hw
+    while (x <= hw + dx) {
+        val x1 = x.coerceIn(-hw, hw)
+        val x2 = (x - dx).coerceIn(-hw, hw)
+        if (kotlin.math.abs(x1 - x2) > 1f) draw(x1, top + (x - x1) * tan, x2, top + (x - x2) * tan)
+        x += step
+    }
+}
+
 /**
  * Synchronizes all `syncToActiveQalam`-enabled Nuqta & Harakat overlays to the active Qalam width
  * and script proportions so resizing a brush on the canvas sidebar updates grids live.
@@ -782,12 +803,11 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                     drawLine(symCol, Offset(-hw, -hh), Offset(hw, hh), strokeWidth = sw * 1.25f)
                 }
                 if (layer.symmetryReciprocals) {
-                    val aspect = w / h.coerceAtLeast(1f)
-                    val rx = (h / aspect).coerceAtMost(w)
-                    drawLine(accCol, Offset(-hw, -hh), Offset(-hw + rx, hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(hw, -hh), Offset(hw - rx, hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(-hw, hh), Offset(-hw + rx, -hh), strokeWidth = sw * 1.1f)
-                    drawLine(accCol, Offset(hw, hh), Offset(hw - rx, -hh), strokeWidth = sw * 1.1f)
+                    val (rx, ry) = reciprocalReach(w, h)
+                    drawLine(accCol, Offset(-hw, -hh), Offset(-hw + rx, -hh + ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(hw, -hh), Offset(hw - rx, -hh + ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(-hw, hh), Offset(-hw + rx, hh - ry), strokeWidth = sw * 1.1f)
+                    drawLine(accCol, Offset(hw, hh), Offset(hw - rx, hh - ry), strokeWidth = sw * 1.1f)
                 }
             }
 
@@ -1033,15 +1053,8 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                         drawLine(accCol, Offset(-hw, upperBot), Offset(hw, upperBot), strokeWidth = sw * 1.2f)
 
                         if (layer.harakatShowSlantGuides) {
-                            val dx = (upperBot - upperTop) / tanSlant
-                            var x = -hw
-                            while (x <= hw + dx) {
-                                val x1 = x.coerceIn(-hw, hw)
-                                val x2 = (x - dx).coerceIn(-hw, hw)
-                                if (kotlin.math.abs(x1 - x2) > 1f) {
-                                    drawLine(mainCol, Offset(x1, upperTop), Offset(x2, upperBot), strokeWidth = sw * 0.8f)
-                                }
-                                x += slantStepX
+                            forEachSlant(hw, upperTop, upperBot, tanSlant, slantStepX) { x1, y1, x2, y2 ->
+                                drawLine(mainCol, Offset(x1, y1), Offset(x2, y2), strokeWidth = sw * 0.8f)
                             }
                         }
                     }
@@ -1056,15 +1069,8 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                         drawLine(accCol, Offset(-hw, lowerBot), Offset(hw, lowerBot), strokeWidth = sw * 1.2f)
 
                         if (layer.harakatShowSlantGuides) {
-                            val dx = (lowerBot - lowerTop) / tanSlant
-                            var x = -hw
-                            while (x <= hw + dx) {
-                                val x1 = x.coerceIn(-hw, hw)
-                                val x2 = (x - dx).coerceIn(-hw, hw)
-                                if (kotlin.math.abs(x1 - x2) > 1f) {
-                                    drawLine(mainCol, Offset(x1, lowerTop), Offset(x2, lowerBot), strokeWidth = sw * 0.8f)
-                                }
-                                x += slantStepX
+                            forEachSlant(hw, lowerTop, lowerBot, tanSlant, slantStepX) { x1, y1, x2, y2 ->
+                                drawLine(mainCol, Offset(x1, y1), Offset(x2, y2), strokeWidth = sw * 0.8f)
                             }
                         }
                     }
@@ -1462,7 +1468,7 @@ fun GridOverlayStackPanel(
                             }
                         }
                         LabeledSlider("Nuqta Size (Qalam Width)", cur.nuqtaPx, 10f..120f, "${cur.nuqtaPx.roundToInt()} px") {
-                            updateLayer(cur.copy(nuqtaPx = it))
+                            updateLayer(cur.copy(nuqtaPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Diamond Placing Angle (α)", cur.nuqtaPlacingAngleDeg, 30f..75f, "${cur.nuqtaPlacingAngleDeg.roundToInt()}°") {
                             updateLayer(cur.copy(nuqtaPlacingAngleDeg = it))
@@ -1522,7 +1528,7 @@ fun GridOverlayStackPanel(
                             }
                         }
                         LabeledSlider("Main Qalam Width", cur.harakatMainQalamPx, 10f..120f, "${cur.harakatMainQalamPx.roundToInt()} px") {
-                            updateLayer(cur.copy(harakatMainQalamPx = it))
+                            updateLayer(cur.copy(harakatMainQalamPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Harakat Qalam Ratio", cur.harakatQalamRatio, 0.25f..0.75f, "${(cur.harakatQalamRatio * 100).roundToInt()}% (${(cur.harakatMainQalamPx * cur.harakatQalamRatio).roundToInt()} px)") {
                             updateLayer(cur.copy(harakatQalamRatio = it))

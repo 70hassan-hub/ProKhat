@@ -228,6 +228,31 @@ pub struct RoundedRectGuide {
     pub is_accent: bool,
 }
 
+impl RoundedRectGuide {
+    /// The nearest point on the outline, on a side or on a corner arc.
+    pub fn closest(&self, x: f32, y: f32) -> (f32, f32) {
+        let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        let (lx, ly) = (dx * cos + dy * sin, dy * cos - dx * sin);
+        let (hw, hh) = (self.width.abs() * 0.5, self.height.abs() * 0.5);
+        let r = self.corner_radius.clamp(0.0, hw.min(hh));
+        // One quadrant is enough: the outline is symmetric about both axes.
+        let (ax, ay) = (lx.abs(), ly.abs());
+        let (ix, iy) = (hw - r, hh - r);
+        let (qx, qy) = if ax > ix && ay > iy {
+            let (ox, oy) = (ax - ix, ay - iy);
+            let d = ox.hypot(oy);
+            (ix + ox * r / d, iy + oy * r / d)
+        } else if ax - hw > ay - hh {
+            (hw, ay.min(iy))
+        } else {
+            (ax.min(ix), hh)
+        };
+        let (qx, qy) = (qx.copysign(lx), qy.copysign(ly));
+        (self.cx + qx * cos - qy * sin, self.cy + qx * sin + qy * cos)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PolylineGuide {
     pub points: Vec<(f32, f32)>,
@@ -1054,13 +1079,14 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             }
 
             if *show_reciprocals {
-                // Perpendicular reciprocals dropped from corners to the opposite main diagonal
-                let aspect = w / h;
-                let rx = (h / aspect).min(w);
-                geom.accent_lines.push(tf.line(-hw, -hh, -hw + rx, hh));
-                geom.accent_lines.push(tf.line(hw, -hh, hw - rx, hh));
-                geom.accent_lines.push(tf.line(-hw, hh, -hw + rx, -hh));
-                geom.accent_lines.push(tf.line(hw, hh, hw - rx, -hh));
+                // From each corner, perpendicular to the opposite main diagonal. It
+                // leaves through the longer side: top or bottom, or left or right
+                // on a portrait page.
+                let (rx, ry) = if w >= h { (h * h / w, h) } else { (w, w * w / h) };
+                geom.accent_lines.push(tf.line(-hw, -hh, -hw + rx, -hh + ry));
+                geom.accent_lines.push(tf.line(hw, -hh, hw - rx, -hh + ry));
+                geom.accent_lines.push(tf.line(-hw, hh, -hw + rx, hh - ry));
+                geom.accent_lines.push(tf.line(hw, hh, hw - rx, hh - ry));
             }
         }
 
@@ -1355,7 +1381,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             }
 
             let slant_rad = fatha_slant_deg.clamp(25.0, 60.0).to_radians();
-            let tan_slant = slant_rad.tan();
+            let tan_slant = slant_rad.tan().max(0.2);
             let slant_step_x = (s_main * 2.2).max(24.0);
 
             for base_y in baselines {
@@ -1373,13 +1399,16 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
 
                     if *show_slant_guides && upper_bot > upper_top + 2.0 {
                         let band_h = upper_bot - upper_top;
-                        let dx = band_h / tan_slant.max(0.2);
+                        let dx = band_h / tan_slant;
                         let mut x = -hw;
                         while x <= hw + dx {
                             let x1 = x.clamp(-hw, hw);
                             let x2 = (x - dx).clamp(-hw, hw);
                             if (x1 - x2).abs() > 1.0 {
-                                geom.primary_lines.push(tf.line(x1, upper_top, x2, upper_bot));
+                                // Cut at a side edge, not bent towards it.
+                                let y1 = upper_top + (x - x1) * tan_slant;
+                                let y2 = upper_top + (x - x2) * tan_slant;
+                                geom.primary_lines.push(tf.line(x1, y1, x2, y2));
                             }
                             x += slant_step_x;
                         }
@@ -1392,13 +1421,16 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
 
                     if *show_slant_guides && lower_bot > lower_top + 2.0 {
                         let band_h = lower_bot - lower_top;
-                        let dx = band_h / tan_slant.max(0.2);
+                        let dx = band_h / tan_slant;
                         let mut x = -hw;
                         while x <= hw + dx {
                             let x1 = x.clamp(-hw, hw);
                             let x2 = (x - dx).clamp(-hw, hw);
                             if (x1 - x2).abs() > 1.0 {
-                                geom.primary_lines.push(tf.line(x1, lower_top, x2, lower_bot));
+                                // Cut at a side edge, not bent towards it.
+                                let y1 = lower_top + (x - x1) * tan_slant;
+                                let y2 = lower_top + (x - x2) * tan_slant;
+                                geom.primary_lines.push(tf.line(x1, y1, x2, y2));
                             }
                             x += slant_step_x;
                         }
@@ -1546,6 +1578,15 @@ fn snap_single_layer(layer: &OverlayLayer, x: f32, y: f32) -> (f32, f32) {
 
     for seg in geom.primary_lines.iter().chain(geom.accent_lines.iter()) {
         let (px, py, dist) = project_point_to_segment(x, y, *seg);
+        if dist < best_dist {
+            best_dist = dist;
+            best = (px, py);
+        }
+    }
+
+    for r in &geom.rounded_rects {
+        let (px, py) = r.closest(x, y);
+        let dist = (px - x).hypot(py - y);
         if dist < best_dist {
             best_dist = dist;
             best = (px, py);
@@ -1927,6 +1968,81 @@ mod tests {
         assert!((g.primary_lines[0].x1 - g.primary_lines[0].x2).abs() < 0.01);
         layer.kind = OverlayKind::ConstructionPlate { plate_id: 0 };
         assert!(generate_layer_geometry(&layer).primary_lines.is_empty());
+    }
+
+    fn test_layer(w: f32, h: f32, kind: OverlayKind) -> OverlayLayer {
+        OverlayLayer {
+            id: "t".into(), name: "T".into(), visible: true, locked: true,
+            snap_enabled: true, snap_radius_px: 8., style: OverlayStyle::default(),
+            transform: OverlayTransform { center_x: 0., center_y: 0., width_px: w,
+                height_px: h, rotation_deg: 0. },
+            kind,
+        }
+    }
+
+    #[test]
+    fn harakat_slants_keep_their_angle_at_the_page_edges() {
+        let harakat = |slants| OverlayKind::HarakatGuide {
+            main_qalam_px: 42., harakat_qalam_ratio: 0.38, alif_nuqtas: 7, descender_nuqtas: 3,
+            upper_band_nuqtas: 2.5, lower_band_nuqtas: 2., fatha_slant_deg: 38.,
+            show_upper_band: true, show_lower_band: true, show_slant_guides: slants,
+            show_ratio_ruler: false, repeat_rows: false,
+        };
+        let g = generate_layer_geometry(&test_layer(1000., 1400., harakat(true)));
+        let slants: Vec<_> = g.primary_lines.iter().filter(|l| l.y1 != l.y2).collect();
+        assert!(slants.len() > 20);
+        // Some guides must still start or end on a side edge.
+        assert!(slants.iter().any(|l| l.x1 == 500.));
+        assert!(slants.iter().any(|l| l.x2 == -500.));
+        for l in slants {
+            let deg = (l.y2 - l.y1).atan2(l.x1 - l.x2).to_degrees();
+            assert!((deg - 38.).abs() < 0.1, "{deg} in {l:?}");
+        }
+        let plain = generate_layer_geometry(&test_layer(1000., 1400., harakat(false)));
+        assert!(plain.primary_lines.iter().all(|l| l.y1 == l.y2));
+    }
+
+    #[test]
+    fn reciprocals_cross_the_main_diagonals_at_right_angles() {
+        for (w, h) in [(1600., 900.), (900., 1600.), (1000., 1000.)] {
+            let g = generate_layer_geometry(&test_layer(w, h, OverlayKind::DynamicSymmetry {
+                show_rule_of_thirds: false, show_diagonals: true, show_reciprocals: true,
+            }));
+            let (main, cross) = g.accent_lines.split_at(2);
+            assert_eq!(cross.len(), 4);
+            for l in cross {
+                assert!([l.x1, l.x2].iter().all(|x| x.abs() <= w / 2. + 0.01));
+                assert!([l.y1, l.y2].iter().all(|y| y.abs() <= h / 2. + 0.01));
+                let (x, y) = (l.x2 - l.x1, l.y2 - l.y1);
+                let square = main.iter().any(|m| {
+                    let (u, v) = (m.x2 - m.x1, m.y2 - m.y1);
+                    ((x * u + y * v) / (x.hypot(y) * u.hypot(v))).abs() < 0.001
+                });
+                assert!(square, "{w}x{h}: {l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_rect_projection_follows_sides_corners_and_rotation() {
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 0.01;
+        let mut r = RoundedRectGuide { cx: 0., cy: 0., width: 200., height: 100.,
+            corner_radius: 20., rotation_deg: 0., is_accent: false };
+        assert!(near(r.closest(30., 55.), (30., 50.)));
+        assert!(near(r.closest(30., 45.), (30., 50.)));
+        assert!(near(r.closest(-93., 10.), (-100., 10.)));
+        // The corner is an arc about (80, 30), from both sides.
+        let c = 20. / 2f32.sqrt();
+        assert!(near(r.closest(100., 50.), (80. + c, 30. + c)));
+        assert!(near(r.closest(90., 40.), (80. + c, 30. + c)));
+        r.rotation_deg = 90.;
+        r.cx = 500.;
+        assert!(near(r.closest(445., 30.), (450., 30.)));
+        // The centre and a sharp corner still give a point on the outline.
+        r = RoundedRectGuide { cx: 0., corner_radius: 0., rotation_deg: 0., ..r };
+        assert!(near(r.closest(104., 53.), (100., 50.)));
+        let (x, y) = r.closest(0., 0.);
+        assert!(x.abs() < 0.01 && (y.abs() - 50.).abs() < 0.01);
     }
 
     #[test]
