@@ -284,7 +284,9 @@ fn stock_brushes_on_the_blank_grain_or_none_draw_as_on_a_white_one() {
     let bare =
         |b: &mut procraft_engine::brush::Brush| (b.grain.image, b.grain.source, b.grain_file) = (None, None, None);
     let (mut rows, mut wrong, mut changed) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, set) in crate::stock_brushes::SETS.iter().enumerate() {
+    for set in crate::stock_brushes::SETS {
+        // a new library shows the Qalam set among the stock ones, so a set's place isn't its index
+        let i = s.shared.lock().library.iter().position(|kept| kept.name == set.name).unwrap();
         for (j, kept) in set.brushes.iter().enumerate() {
             let second = kept.second.is_some_and(|k| blank_or_none(k.grain));
             if !blank_or_none(kept.grain) && !second {
