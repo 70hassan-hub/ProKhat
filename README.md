@@ -30,7 +30,7 @@ Open a canvas and tap **ProKhat · خط** at the bottom. In **Brushes**, choose 
 
 ## Build the tablet app
 
-In GitHub Actions, select [ProKhat ARM64 test APK](https://github.com/70hassan-hub/ProKhat/actions/workflows/prokhat-arm64.yml) and run it manually on `main`. It checks the brush library, verifies the archive of kit sources and packages a test-signed APK. Signing keys are temporary. Back up artwork before replacing an installation signed by a different key.
+In GitHub Actions, select [ProKhat ARM64 test APK](https://github.com/70hassan-hub/ProKhat/actions/workflows/prokhat-arm64.yml) and run it manually on `studio-v9`; it also runs on every push there. It checks the brush library, verifies the archive of kit sources and packages an APK. With a [permanent signing key](docs/signing.md) set up, each build installs over the last and keeps its artwork. Without one the key is temporary: back up artwork before replacing an installation signed by a different key.
 
 For a local build, use JDK 17, Android SDK 37, NDK 29.0.14206865, Rust 1.99.0 with the `aarch64-linux-android` target and cargo-ndk 4.1.2. With the SDK and NDK configured, run these commands from the repository root.
 
