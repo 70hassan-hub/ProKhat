@@ -84,7 +84,7 @@ fun ProCraftTheme(interfaceSize: Float = 1f, clear: Clearance = Clearance(), con
             labelSmall = t.labelSmall.merge(text),
         )
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = Pc.Accent), typography = typography) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Pc.Accent, onPrimary = androidx.compose.ui.graphics.Color.White), typography = typography) {
         val density = LocalDensity.current
         val band = remember { BandColour() }
         CompositionLocalProvider(

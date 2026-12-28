@@ -74,6 +74,62 @@ internal class BuilderMesh(val points: List<Vertex>, val edges: List<IntArray>,
         }
     }
 
+    /**
+     * Places spread over each region, to tell how much of it the pen has covered: x, y, x, y. Too thin
+     * for the net to catch, a region is known by its edge. No more than 64, one bit each.
+     */
+    private val places by lazy {
+        faces.mapIndexed { i,rings ->
+            val b = bounds[i]
+            val inside = mutableListOf<Float>()
+            for (row in 0 until 7) for (col in 0 until 7) {
+                val x = b[0]+(b[2]-b[0])*(col+.5f)/7
+                val y = b[1]+(b[3]-b[1])*(row+.5f)/7
+                if (contains(rings,x,y)) { inside.add(x);inside.add(y) }
+            }
+            if (inside.size < 12) {
+                inside.clear()
+                val ring = rings.first()
+                for (k in ring.indices step (ring.size+31)/32) {
+                    val p = points[ring[k]]
+                    val q = points[ring[(k+1)%ring.size]]
+                    inside.add(p.x);inside.add(p.y)
+                    inside.add((p.x+q.x)/2);inside.add((p.y+q.y)/2)
+                }
+            }
+            inside.toFloatArray()
+        }
+    }
+    /** What a stroke has covered so far, for [cover]. */
+    fun uncovered() = LongArray(faces.size)
+
+    /**
+     * Regions at least half under a round tip of [radius], counting all the stroke's pieces told to
+     * the same [covered]. The pen's own path only crosses some of a dense grid's regions, and would
+     * leave notches beside it.
+     */
+    fun cover(from: Vertex, to: Vertex, radius: Float, covered: LongArray, add: (Int) -> Unit) {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val l = dx*dx + dy*dy
+        val left = min(from.x,to.x)-radius
+        val top = min(from.y,to.y)-radius
+        val right = max(from.x,to.x)+radius
+        val bottom = max(from.y,to.y)+radius
+        for (i in faces.indices) {
+            val b = bounds[i]
+            if (b[0]>right || b[2]<left || b[1]>bottom || b[3]<top) continue
+            val at = places[i]
+            for (k in 0 until at.size/2) {
+                val x = at[2*k]-from.x
+                val y = at[2*k+1]-from.y
+                val t = if (l > 0f) ((x*dx+y*dy)/l).coerceIn(0f,1f) else 0f
+                if (hypot(x-t*dx,y-t*dy) <= radius) covered[i] = covered[i] or (1L shl k)
+            }
+            if (covered[i].countOneBits()*4 >= at.size) add(i)
+        }
+    }
+
     // Opposite half edges cancel, so the SVG contains the union boundary,
     // not an overlapping stack of individually painted grid cells.
     fun contours(selected: Set<Int>): List<IntArray> {
@@ -130,7 +186,8 @@ internal class BuilderMesh(val points: List<Vertex>, val edges: List<IntArray>,
             val faces = data.getJSONArray("faces").mapArrays { face ->
                 face.mapArrays { indices(it).also { ids -> require(ids.size >= 3) } }.also { require(it.isNotEmpty()) }
             }
-            return BuilderMesh(points,edges,faces)
+            // read off the main thread: worked out here, the first stroke doesn't wait for it
+            return BuilderMesh(points,edges,faces).also { it.places }
         }
     }
 }

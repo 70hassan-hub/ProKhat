@@ -11,6 +11,11 @@ internal enum class BuilderTool(val label: String) {
     MERGE("Merge"), ERASE("Subtract"), NODE("Nodes"), LINE("Line"), CIRCLE("Circle"), RECT("Box")
 }
 
+/** The filling tip's radius on the screen, in dp: zoomed in, it is finer on the page. */
+private const val TIP = 7f
+/** How far the tip goes, in dp, before it is drawing and no longer a tap. */
+private const val SLOP = 4f
+
 internal class BuilderBoard(context: Context, private val w: Int, private val h: Int) : View(context) {
     var commit: (Design) -> Unit = {}
     var construct: (List<Float>) -> Unit = {}
@@ -36,6 +41,8 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
     private var modifierId = -1
     private var node = -1
     private var erase = false
+    private var dragged = false
+    private var covered = LongArray(0)
     private var start: Vertex? = null
     private var last: Vertex? = null
     private val sweep = linkedSetOf<Int>()
@@ -67,6 +74,8 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
 
     override fun onDraw(c: Canvas) {
         val d = state ?: return
+        // Compose doesn't clip a view to its place: unclipped, this colour covers the bars around it.
+        c.clipRect(0,0,width,height)
         c.drawColor(0xff12151d.toInt())
         c.save()
         c.translate(tx,ty)
@@ -132,6 +141,7 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
         last = null
         hover = -1
         erase = false
+        dragged = false
         activeId = -1
         previousSpan = 0f
         invalidate()
@@ -169,6 +179,7 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
             BuilderTool.MERGE, BuilderTool.ERASE -> {
                 val id = d.mesh.hit(p)
                 if (id>=0) sweep.add(id)
+                covered = d.mesh.uncovered()
             }
             else -> Unit
         }
@@ -180,6 +191,11 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
         if (old == p) return
         if (tool == BuilderTool.MERGE || tool == BuilderTool.ERASE) {
             d.mesh.sweep(old,p) { sweep.add(it) }
+            // not for the shake of a tap, which is meant for one region
+            val first = start ?: old
+            val drawn = dragged
+            if (!drawn) dragged = hypot(p.x-first.x,p.y-first.y)*scale > SLOP*density
+            if (dragged) d.mesh.cover(if (drawn) old else first,p,TIP*density/scale,covered) { sweep.add(it) }
         }
         last = Vertex(p.x.coerceIn(0f,w.toFloat()),p.y.coerceIn(0f,h.toFloat()))
     }

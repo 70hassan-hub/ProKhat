@@ -34,6 +34,7 @@ import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.prokhatGridSvg
 import io.github.artcraftandroid.procraft.core.prokhatMarkSvg
+import io.github.artcraftandroid.procraft.ui.Pc
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import com.prokhat.store.ProKhatPrefsStore
@@ -128,7 +129,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     }
     val svg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml"), ::write)
     val pack = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::write)
-    var brushSets by remember { mutableStateOf(prefsStore.loadBrushSets()) }
+    val firstSets = remember { prefsStore.loadBrushSets() }
+    var held by remember { mutableStateOf<Any?>(null) }
     val canvas = remember(vm, session) {
         object : StudioCanvas {
             override fun paintWidthPx() = session.prokhatWidth()
@@ -157,7 +159,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         }
     }
     val pens = remember(canvas) {
-        StudioPenSwitch(canvas, prefsStore, brushSets.firstOrNull()?.brushes?.firstOrNull()
+        StudioPenSwitch(canvas, prefsStore, firstSets.firstOrNull()?.brushes?.firstOrNull()
             ?: factoryDefaultArabicBrushes().first())
     }
     // (a tool held down takes another's brush, and another library's may be as this one's: the brush
@@ -172,9 +174,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     var selectedGhostId by remember { mutableStateOf<String?>(null) }
 
 
-    var editing by remember {
-        mutableStateOf(brushSets.flatMap { it.brushes }.firstOrNull { it.id == pens.pen.id } ?: pens.pen)
-    }
+    val brushes = remember { History(StudioBrushes.at(firstSets, pens.pen.id)) }
+    var visit by remember { mutableStateOf(0) }
     val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasPixels
     val paintWidthPx = remember(vm.size, vm.currentBrush, vm.tool) { session.prokhatWidth() }
     val activeMainBrushSizePx = pens.nibOfPx ?: paintWidthPx
@@ -185,8 +186,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     val drawerAlignment = if (dockOnLeft) Alignment.CenterStart else Alignment.CenterEnd
     val drawerHorizontalPadding = PaddingValues(horizontal = 16.dp, vertical = 86.dp)
     var saving by remember { mutableStateOf<Job?>(null) }
-    fun persistAndSetBrushes(updated: List<CalligraphyBrushSetUi>) {
-        brushSets = updated
+    fun persistBrushes() {
+        val updated = brushes.now.sets
         saving?.cancel()
         saving = scope.launch {
             delay(240)
@@ -197,13 +198,18 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             }
         }
     }
+    fun persistAndSetBrushes(updated: List<CalligraphyBrushSetUi>) {
+        brushes.change(brushes.now.copy(sets = updated), held)
+        persistBrushes()
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val set = withContext(Dispatchers.IO) {
                 runCatching { prefsStore.importBrushSetFromJson(context.readPack(uri)) }.getOrNull()
             }
             if (set == null) notice("Invalid ProKhat brush set") else {
-                persistAndSetBrushes(brushSets + set)
+                held = null
+                persistAndSetBrushes(brushes.now.sets + set)
                 notice(set.nameEn)
             }
         }
@@ -306,8 +312,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                     )
                 ) {
                     Text(
-                        text = if (pens.harakat) "$labelHarakatMode ${paintWidthPx.roundToInt()}px"
-                        else "${pens.pen.nameAr} ${activeMainBrushSizePx.roundToInt()}px",
+                        text = if (pens.harakat) penLabel(labelHarakatMode, paintWidthPx)
+                        else penLabel(pens.pen.nameAr, activeMainBrushSizePx),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -369,26 +375,26 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         when (activeDrawer) {
             ProKhatDrawerTab.NONE -> Unit
             ProKhatDrawerTab.BRUSHES -> Surface(Modifier.align(Alignment.Center)
-                .padding(vertical = 86.dp).fillMaxWidth(0.94f).fillMaxHeight(),
+                // clear of the size and opacity sliders, whichever side they are on
+                .padding(vertical = 86.dp, horizontal = Pc.sideBarShown + 6.dp).fillMaxSize(),
                 color = Color(0xFF14161B), shape = RoundedCornerShape(18.dp)) {
                 Column {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(editing.nameAr, Modifier.weight(1f), color = Color.White)
-                        TextButton(onClick = { nativeBrushes.launch(arrayOf("*/*")) }) { Text("Import .brushset → Library") }
-                        TextButton(onClick = { activeDrawer = none }) { Text("Close · إغلاق") }
-                        // An emptied set has no pen on show to apply.
-                        Button(enabled = brushSets.any { set -> set.brushes.any { it.id == editing.id } }, onClick = {
-                            if (pens.apply(editing)) activeDrawer = none
-                        }) { Text("Apply · تطبيق") }
-                    }
-                    ArabicCalligraphyBrushStudioScreen(brushSets, editing.id, ::persistAndSetBrushes,
-                        { editing = it },
+                    val pen = brushes.now.shown
+                    BrushStudioBar(pen?.nameAr.orEmpty(), brushes.canUndo, brushes.canRedo, canApply = pen != null,
+                        onBack = { activeDrawer = none },
+                        onUndo = { brushes.undo(); visit++; persistBrushes() },
+                        onRedo = { brushes.redo(); visit++; persistBrushes() },
+                        onImport = { nativeBrushes.launch(arrayOf("*/*")) },
+                        onApply = { if (pen != null && pens.apply(pen)) activeDrawer = none })
+                    ArabicCalligraphyBrushStudioScreen(brushes.now.sets, brushes.now.pen, ::persistAndSetBrushes,
+                        { set, shown -> brushes.amend(brushes.now.copy(set = set, pen = shown)) },
                         { set ->
                             pending = prefsStore.exportBrushSetToJson(set)
                             pack.launch("ProKhat-brushes.json")
                         },
-                        { open.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) })
+                        { open.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
+                        onHold = { held = it; if (it == null) brushes.settle() },
+                        activeSetId = brushes.now.set, visit = visit)
                 }
             }
             ProKhatDrawerTab.GRIDS -> {
@@ -459,6 +465,9 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
 
     }
 }
+
+/** A pen's name and width in that order. The name stands apart (U+2068, U+2069), or Arabic would carry the number to its own left. */
+internal fun penLabel(name: String, px: Float) = "\u200E\u2068$name\u2069 · ${px.roundToInt()} px"
 
 @Composable
 private fun StudioPillTab(label: String, active: Boolean, onClick: () -> Unit) {

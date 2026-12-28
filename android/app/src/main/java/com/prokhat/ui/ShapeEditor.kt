@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -193,20 +194,24 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
         Surface(Modifier.fillMaxSize(),color=Color(0xff191e2a),contentColor=Color.White) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(8.dp).horizontalScroll(rememberScrollState()),
+                    Row(Modifier.fillMaxWidth().padding(8.dp),
                         horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text("Shape Builder  ·  منشئ الأشكال",fontWeight=FontWeight.Bold)
-                        Action("Grids") { catalog=true }
+                        // Always in reach: only what follows them scrolls.
+                        Action("‹ Back · رجوع") { requestClose() }
                         Action("Undo",enabled=undo.isNotEmpty()) {
                             if (r!=null && undo.isNotEmpty()) { redo.add(r);revision=undo.removeAt(undo.lastIndex);message="" }
                         }
                         Action("Redo",enabled=redo.isNotEmpty()) {
                             if (r!=null && redo.isNotEmpty()) { undo.add(r);revision=redo.removeAt(redo.lastIndex);message="" }
                         }
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text("Shape Builder  ·  منشئ الأشكال",Modifier.padding(horizontal=6.dp),fontWeight=FontWeight.Bold)
+                        Action("Grids") { catalog=true }
                         Action("Save draft",enabled=files.canSave && d!=null) { save() }
                         Action("Export",enabled=painted) { exports=true }
                         Action("Place layer",true,painted && files.canSave && !limitRaster) { save(place=true) }
-                        Action("Close") { requestClose() }
+                        }
                     }
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         if (d!=null && r!=null) {
@@ -219,7 +224,7 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                                         if (construction) rebuild(r.source,d.extra+listOf(line),r.gap,r.frame,true)
                                         else message="Start a new grid to change construction lines."
                                     }
-                                },modifier=Modifier.weight(1f).fillMaxHeight()
+                                },modifier=Modifier.weight(1f).fillMaxHeight().clipToBounds()
                             )
                             Column(Modifier.width(204.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(10.dp),
                                 verticalArrangement=Arrangement.spacedBy(8.dp)) {

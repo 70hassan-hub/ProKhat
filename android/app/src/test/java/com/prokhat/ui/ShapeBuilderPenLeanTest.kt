@@ -30,4 +30,31 @@ class ShapeBuilderPenLeanTest {
         assertEquals(setOf(0,1),d.combineBelow(Combine.ADD).layer.cells)
         assertEquals(2,d.layers.size)
     }
+
+    private fun BuilderMesh.under(radius: Float, vararg path: Vertex) = mutableSetOf<Int>().also { picked ->
+        val covered = uncovered()
+        for (i in 1 until path.size) cover(path[i-1],path[i],radius,covered) { picked.add(it) }
+    }
+
+    // Two columns of 10 with a sliver between them.
+    @Test fun theTipTakesWhatItMostlyCovers() {
+        val cells = BuilderMesh(listOf(Vertex(0f,0f),Vertex(10f,0f),Vertex(10f,10f),Vertex(0f,10f),
+            Vertex(11f,4f),Vertex(11f,6f),Vertex(21f,0f),Vertex(21f,10f)),emptyList(),
+            listOf(listOf(intArrayOf(0,1,2,3)),listOf(intArrayOf(1,4,5,2)),listOf(intArrayOf(1,6,7,2,5,4))))
+        // the sliver is never crossed, and the far column barely touched
+        assertEquals(setOf(0,1),cells.under(4f,Vertex(8f,0f),Vertex(8f,10f)))
+        // covered a piece at a time
+        assertEquals(setOf(0,1),cells.under(4f,*Array(11) { Vertex(8f,it.toFloat()) }))
+        assertEquals(emptySet<Int>(),cells.under(1f,Vertex(5f,4f),Vertex(5f,6f)))
+    }
+
+    @Test fun theTipLeavesALongThinRegionItOnlyTouches() {
+        val round = (0..40).map { it*Math.PI/40 }
+        fun arc(r: Float) = round.map { Vertex(r*kotlin.math.cos(it).toFloat(),r*kotlin.math.sin(it).toFloat()) }
+        val ring = BuilderMesh(arc(200f)+arc(204f).reversed(),emptyList(),listOf(listOf(IntArray(82) { it })))
+        // where its middle would be, well inside it; then across it
+        assertEquals(emptySet<Int>(),ring.under(7f,Vertex(-20f,128f),Vertex(20f,129f)))
+        assertEquals(emptySet<Int>(),ring.under(7f,Vertex(0f,190f),Vertex(0f,215f)))
+        assertEquals(setOf(0),ring.under(7f,*arc(202f).toTypedArray()))
+    }
 }

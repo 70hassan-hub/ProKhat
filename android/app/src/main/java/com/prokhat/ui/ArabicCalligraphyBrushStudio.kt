@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,11 +20,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.cos
 import kotlin.math.pow
@@ -31,6 +37,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
+
+/** The least the studio's three panes fit side by side in. */
+private val StudioLeastWidth = 720.dp
 
 enum class QalamAngleMode(val label: String) {
     FIXED_QATTAH("Fixed Qattah"),
@@ -193,14 +202,20 @@ fun ArabicCalligraphyBrushStudioScreen(
     sets: List<CalligraphyBrushSetUi>,
     activeBrushId: String?,
     onSetsChange: (List<CalligraphyBrushSetUi>) -> Unit,
-    onSelectActiveBrush: (ArabicCalligraphyBrushUi) -> Unit,
+    /** The set and the pen on show: none in an empty set. */
+    onShow: (String, String?) -> Unit,
     onExportSetPack: ((CalligraphyBrushSetUi) -> Unit)? = null,
     onImportSetPack: (() -> Unit)? = null,
+    /** A slider is being moved (what it changes), or let go (null): its changes are one step to undo. */
+    onHold: (Any?) -> Unit = {},
+    activeSetId: String? = null,
+    /** Another number goes to the active set and pen again, as after Undo. */
+    visit: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    var selectedSetId by remember { mutableStateOf(sets.firstOrNull { s -> s.brushes.any { it.id == activeBrushId } }?.id ?: sets.firstOrNull()?.id ?: FACTORY_ARABIC_SET_ID) }
+    var selectedSetId by remember(visit) { mutableStateOf(activeSetId ?: sets.firstOrNull { s -> s.brushes.any { it.id == activeBrushId } }?.id ?: sets.firstOrNull()?.id ?: FACTORY_ARABIC_SET_ID) }
     val currentSet = sets.firstOrNull { it.id == selectedSetId } ?: sets.first()
-    var editingBrushId by remember(currentSet.id) {
+    var editingBrushId by remember(currentSet.id, visit) {
         mutableStateOf(
             currentSet.brushes.firstOrNull { it.id == activeBrushId }?.id
                 ?: currentSet.brushes.firstOrNull()?.id
@@ -210,8 +225,13 @@ fun ArabicCalligraphyBrushStudioScreen(
     val families = currentSet.brushes.groupBy(::family)
     val editingBrush = currentSet.brushes.firstOrNull { it.id == editingBrushId }
         ?: currentSet.brushes.firstOrNull()
-    // Apply uses the host's pen. Changing, resetting or deleting a set or pen must move it too.
-    LaunchedEffect(editingBrush) { editingBrush?.let(onSelectActiveBrush) }
+    // Apply uses the host's pen. Changing or deleting a set or pen must move it too.
+    LaunchedEffect(currentSet.id, editingBrush?.id, visit) { onShow(currentSet.id, editingBrush?.id) }
+    // a slider that goes with the studio, still held, is never let go
+    val release by rememberUpdatedState(onHold)
+    DisposableEffect(Unit) { onDispose { release(null) } }
+    val across = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     var showNewSetDialog by remember { mutableStateOf(false) }
     var showResetAllDialog by remember { mutableStateOf(false) }
@@ -224,8 +244,6 @@ fun ArabicCalligraphyBrushStudioScreen(
                 else s.copy(brushes = s.brushes.map { if (it.id == updated.id) updated else it })
             }
         )
-        // Reset is on every card, not only on the pen being edited.
-        if (updated.id == editingBrush?.id) onSelectActiveBrush(updated)
     }
 
     fun duplicateBrushToSet(source: ArabicCalligraphyBrushUi, targetSetId: String) {
@@ -243,7 +261,7 @@ fun ArabicCalligraphyBrushStudioScreen(
         )
         selectedSetId = targetSetId
         editingBrushId = copy.id
-        onSelectActiveBrush(copy)
+        onShow(targetSetId, copy.id)
     }
 
     fun resetSingleDefaultBrush(brush: ArabicCalligraphyBrushUi) {
@@ -265,16 +283,23 @@ fun ArabicCalligraphyBrushStudioScreen(
         )
     }
 
+    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF14161B))) {
+    // Upright, the lists give way so the settings keep room for their words. Narrower than that
+    // (half a screen), the three are moved across.
+    val room = maxOf(maxWidth, StudioLeastWidth)
+    val setsWidth = (room * 0.18f).coerceIn(180.dp, 230.dp)
+    val pensWidth = (room * 0.27f).coerceIn(220.dp, 300.dp)
     Row(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF14161B))
+        modifier = Modifier
+            .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth)
+            .width(room)
+            .fillMaxHeight()
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // --- PANE 1: Brush Sets Rail ---
         Surface(
-            modifier = Modifier.width(230.dp).fillMaxHeight(),
+            modifier = Modifier.width(setsWidth).fillMaxHeight(),
             shape = RoundedCornerShape(16.dp),
             color = Color(0xFF1A1D26)
         ) {
@@ -291,7 +316,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                     FilledTonalButton(
                         onClick = { showNewSetDialog = true },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) { Text("+ New") }
+                    ) { Text("+ New", maxLines = 1, softWrap = false) }
                 }
 
                 LazyColumn(
@@ -363,7 +388,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("JSON", style = MaterialTheme.typography.labelSmall)
+                                Text("Import", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -371,16 +396,17 @@ fun ArabicCalligraphyBrushStudioScreen(
 
                 OutlinedButton(
                     onClick = { showResetAllDialog = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Reset Default Set", color = Color(0xFFDF8856))
+                    Text("Reset Default Set", color = Color(0xFFDF8856), textAlign = TextAlign.Center)
                 }
             }
         }
 
         // --- PANE 2: Brushes in Selected Set ---
         Surface(
-            modifier = Modifier.width(300.dp).fillMaxHeight(),
+            modifier = Modifier.width(pensWidth).fillMaxHeight(),
             shape = RoundedCornerShape(16.dp),
             color = Color(0xFF1A1D26)
         ) {
@@ -411,7 +437,6 @@ fun ArabicCalligraphyBrushStudioScreen(
                                     if (s.id == currentSet.id) s.copy(brushes = s.brushes + blank) else s
                                 })
                                 editingBrushId = blank.id
-                                onSelectActiveBrush(blank)
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) { Text("+ Brush") }
@@ -447,7 +472,9 @@ fun ArabicCalligraphyBrushStudioScreen(
                                 )
                                 .clickable {
                                     editingBrushId = brush.id
-                                    onSelectActiveBrush(brush)
+                                    onShow(currentSet.id, brush.id)
+                                    // where the settings are past the edge, over to them
+                                    scope.launch { across.animateScrollTo(across.maxValue) }
                                 }
                         ) {
                             Column(
@@ -532,41 +559,37 @@ fun ArabicCalligraphyBrushStudioScreen(
                 }
             } else {
                 val modified = isBrushModifiedFromFactory(editingBrush)
+                val letGo = { onHold(null) }
                 Column(
                     modifier = Modifier
                         .padding(20.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${editingBrush.nameAr} — ${editingBrush.nameEn}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFFF6EBD6),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = editingBrush.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF9AA2B4)
-                            )
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = editingBrush.nameAr,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFF6EBD6),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(editingBrush.nameEn, color = Color(0xFFF6EBD6), fontWeight = FontWeight.Medium)
+                        Text(
+                            text = editingBrush.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9AA2B4)
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { duplicateTargetPrompt = editingBrush }) {
+                            Text("Duplicate")
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { duplicateTargetPrompt = editingBrush }) {
-                                Text("Duplicate")
-                            }
-                            if (editingBrush.isFactoryDefault) {
-                                Button(
-                                    onClick = { resetSingleDefaultBrush(editingBrush) },
-                                    enabled = modified
-                                ) {
-                                    Text(if (modified) "Reset Default" else "Factory Default")
-                                }
+                        if (editingBrush.isFactoryDefault) {
+                            Button(
+                                onClick = { resetSingleDefaultBrush(editingBrush) },
+                                enabled = modified
+                            ) {
+                                Text(if (modified) "Reset Default" else "Factory Default")
                             }
                         }
                     }
@@ -575,6 +598,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                     LiveQalamTestPad(
                         brush = editingBrush,
                         modifier = Modifier
+                            .testTag("test pad")
                             .fillMaxWidth()
                             .height(170.dp)
                             .clip(RoundedCornerShape(14.dp))
@@ -583,17 +607,20 @@ fun ArabicCalligraphyBrushStudioScreen(
 
                     // Nib Geometry Section
                     Text("Qalam Nib Geometry (قَطّة القلم)", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
-                    BrushParamSlider("Qattah Cut Angle", editingBrush.angleDeg, 0f..90f, "${editingBrush.angleDeg.roundToInt()}°") {
+                    BrushParamSlider("Qattah Cut Angle", editingBrush.angleDeg, 0f..90f, "${editingBrush.angleDeg.roundToInt()}°", letGo) {
+                        onHold(editingBrush.id to "Qattah Cut Angle")
                         updateBrushInCurrentSet(editingBrush.copy(angleDeg = it))
                     }
-                    BrushParamSlider("Nib Thickness (Aspect Ratio)", editingBrush.aspectRatio, 0.05f..0.60f, String.format("%.2f", editingBrush.aspectRatio)) {
+                    BrushParamSlider("Nib Thickness (Aspect Ratio)", editingBrush.aspectRatio, 0.05f..0.60f, String.format("%.2f", editingBrush.aspectRatio), letGo) {
+                        onHold(editingBrush.id to "Nib Thickness (Aspect Ratio)")
                         updateBrushInCurrentSet(editingBrush.copy(aspectRatio = it))
                     }
-                    BrushParamSlider("Default Nib Size", editingBrush.defaultSizePx, 4f..200f, "${editingBrush.defaultSizePx.roundToInt()} px") {
+                    BrushParamSlider("Default Nib Size", editingBrush.defaultSizePx, 4f..200f, "${editingBrush.defaultSizePx.roundToInt()} px", letGo) {
+                        onHold(editingBrush.id to "Default Nib Size")
                         updateBrushInCurrentSet(editingBrush.copy(defaultSizePx = it))
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QalamAngleMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = editingBrush.angleMode == mode,
@@ -607,16 +634,20 @@ fun ArabicCalligraphyBrushStudioScreen(
 
                     // Responsiveness & Dynamics Section
                     Text("M-Pencil Responsiveness & Stabilization", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
-                    BrushParamSlider("Stroke Spacing", editingBrush.spacingPct, 0.8f..8.0f, String.format("%.1f%%", editingBrush.spacingPct)) {
+                    BrushParamSlider("Stroke Spacing", editingBrush.spacingPct, 0.8f..8.0f, String.format("%.1f%%", editingBrush.spacingPct), letGo) {
+                        onHold(editingBrush.id to "Stroke Spacing")
                         updateBrushInCurrentSet(editingBrush.copy(spacingPct = it))
                     }
-                    BrushParamSlider("StreamLine Stabilization", editingBrush.streamline, 0f..1f, "${(editingBrush.streamline * 100).roundToInt()}%") {
+                    BrushParamSlider("StreamLine Stabilization", editingBrush.streamline, 0f..1f, "${(editingBrush.streamline * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "StreamLine Stabilization")
                         updateBrushInCurrentSet(editingBrush.copy(streamline = it))
                     }
-                    BrushParamSlider("Pressure Width Flex", editingBrush.pressureSizeAmount, 0f..0.75f, "${(editingBrush.pressureSizeAmount * 100).roundToInt()}%") {
+                    BrushParamSlider("Pressure Width Flex", editingBrush.pressureSizeAmount, 0f..0.75f, "${(editingBrush.pressureSizeAmount * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Pressure Width Flex")
                         updateBrushInCurrentSet(editingBrush.copy(pressureSizeAmount = it))
                     }
-                    BrushParamSlider("Tilt Corner-Hairline Sensitivity", editingBrush.tiltHairlineSensitivity, 0f..1f, "${(editingBrush.tiltHairlineSensitivity * 100).roundToInt()}%") {
+                    BrushParamSlider("Tilt Corner-Hairline Sensitivity", editingBrush.tiltHairlineSensitivity, 0f..1f, "${(editingBrush.tiltHairlineSensitivity * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Tilt Corner-Hairline Sensitivity")
                         updateBrushInCurrentSet(editingBrush.copy(tiltHairlineSensitivity = it))
                     }
 
@@ -624,21 +655,26 @@ fun ArabicCalligraphyBrushStudioScreen(
 
                     // Ink & Ahar Paper Section
                     Text("Ink Flow & Ahar Paper Physics", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
-                    BrushParamSlider("Ink Flow", editingBrush.flow, 0.30f..1.0f, "${(editingBrush.flow * 100).roundToInt()}%") {
+                    BrushParamSlider("Ink Flow", editingBrush.flow, 0.30f..1.0f, "${(editingBrush.flow * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Ink Flow")
                         updateBrushInCurrentSet(editingBrush.copy(flow = it))
                     }
-                    BrushParamSlider("Pressure Bleed", editingBrush.wetEdge, 0f..0.60f, "${(editingBrush.wetEdge * 100).roundToInt()}%") {
+                    BrushParamSlider("Pressure Bleed", editingBrush.wetEdge, 0f..0.60f, "${(editingBrush.wetEdge * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Pressure Bleed")
                         updateBrushInCurrentSet(editingBrush.copy(wetEdge = it))
                     }
-                    BrushParamSlider("Velocity Dry-Ink Break", editingBrush.velocityInkDepletion, 0f..0.75f, "${(editingBrush.velocityInkDepletion * 100).roundToInt()}%") {
+                    BrushParamSlider("Velocity Dry-Ink Break", editingBrush.velocityInkDepletion, 0f..0.75f, "${(editingBrush.velocityInkDepletion * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Velocity Dry-Ink Break")
                         updateBrushInCurrentSet(editingBrush.copy(velocityInkDepletion = it))
                     }
-                    BrushParamSlider("Paper Grain", editingBrush.paperGrain, 0f..0.75f, "${(editingBrush.paperGrain * 100).roundToInt()}%") {
+                    BrushParamSlider("Paper Grain", editingBrush.paperGrain, 0f..0.75f, "${(editingBrush.paperGrain * 100).roundToInt()}%", letGo) {
+                        onHold(editingBrush.id to "Paper Grain")
                         updateBrushInCurrentSet(editingBrush.copy(paperGrain = it))
                     }
                 }
             }
         }
+    }
     }
 
     // Dialog: Create New Custom Brush Set
@@ -725,32 +761,55 @@ fun ArabicCalligraphyBrushStudioScreen(
     }
 }
 
-/** Draws a real-time calligraphic ribbon preview reflecting the brush's exact qattah angle & nib thickness. */
+/** Above the studio: the way back, and Undo and Redo for its pens and sets. */
+@Composable
+internal fun BrushStudioBar(
+    pen: String, canUndo: Boolean, canRedo: Boolean, canApply: Boolean,
+    onBack: () -> Unit, onUndo: () -> Unit, onRedo: () -> Unit, onImport: () -> Unit, onApply: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 18.dp, top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("‹ Back · رجوع", maxLines = 1) }
+        TextButton(enabled = canUndo, onClick = onUndo) { Text("Undo") }
+        TextButton(enabled = canRedo, onClick = onRedo) { Text("Redo") }
+        // these give way first
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(pen, Modifier.weight(1f).padding(horizontal = 8.dp), color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = onImport) { Text("Import .brushset", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        Button(enabled = canApply, onClick = onApply) { Text("Apply · تطبيق", maxLines = 1) }
+    }
+}
+
+/** The ink a straight nib leaves along a wave, at the brush's own cut angle and thickness. */
 @Composable
 private fun QalamStrokePreviewRibbon(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val steps = 72
-        val halfNib = (size.height * 0.36f).coerceIn(4f, 12f)
+    // the flow thins the stroke as a whole, not each piece over the last
+    Canvas(modifier = modifier.graphicsLayer { alpha = brush.flow.coerceIn(0.25f, 1f) }) {
+        val steps = 200
+        val halfNib = size.height * 0.30f
         val angleRad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
         val dx = cos(angleRad) * halfNib
         val dy = sin(angleRad) * halfNib // clockwise, as the canvas turns the cut
         val thickness = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(1.5f)
-        val inkColor = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
-
+        val ink = Color(0xFFF6EBD6)
+        var lastA = Offset.Zero
+        var lastB = Offset.Zero
         for (i in 0..steps) {
             val t = i / steps.toFloat()
             val x = size.width * (0.06f + 0.88f * t)
-            val y = size.height * 0.5f + sin(t * Math.PI * 2.0).toFloat() * (size.height * 0.24f)
-            val taper = sin(t * Math.PI).toFloat().pow(0.35f)
-            val pDx = dx * taper
-            val pDy = dy * taper
-            drawLine(
-                color = inkColor,
-                start = Offset(x - pDx, y - pDy),
-                end = Offset(x + pDx, y + pDy),
-                strokeWidth = thickness,
-                cap = StrokeCap.Butt
-            )
+            val y = size.height * 0.5f + sin(t * Math.PI * 2.0).toFloat() * (size.height * 0.20f)
+            val taper = sin(t * Math.PI).toFloat().coerceAtLeast(0f).pow(0.35f)
+            val a = Offset(x - dx * taper, y - dy * taper)
+            val b = Offset(x + dx * taper, y + dy * taper)
+            drawLine(ink, a, b, strokeWidth = thickness, cap = StrokeCap.Butt)
+            // what the nib's edge passes over from the last place to this one
+            if (i > 0) drawPath(Path().apply {
+                moveTo(lastA.x, lastA.y); lineTo(lastB.x, lastB.y); lineTo(b.x, b.y); lineTo(a.x, a.y); close()
+            }, ink)
+            lastA = a
+            lastB = b
         }
     }
 }
@@ -758,21 +817,23 @@ private fun QalamStrokePreviewRibbon(brush: ArabicCalligraphyBrushUi, modifier: 
 /** Interactive test pad letting the calligrapher feel qattah angle, streamline, and nib ratio immediately. */
 @Composable
 private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
-    val strokes = remember(brush.id) { mutableStateListOf<List<Offset>>() }
+    val strokes = remember(brush.id) { History<List<List<Offset>>>(emptyList()) }
     var activeStroke by remember(brush.id) { mutableStateOf<List<Offset>>(emptyList()) }
+
+    val current by rememberUpdatedState(brush)
 
     Box(modifier = modifier) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(brush) {
+                .pointerInput(brush.id) {
                     detectDragGestures(
                         onDragStart = { offset -> activeStroke = listOf(offset) },
                         onDrag = { change, _ ->
                             val raw = change.position
                             val prev = activeStroke.lastOrNull() ?: raw
                             // Mirror the brush's streamline smoothing in the test pad
-                            val alpha = (1f - brush.streamline * 0.72f).coerceIn(0.18f, 1f)
+                            val alpha = (1f - current.streamline * 0.72f).coerceIn(0.18f, 1f)
                             val smooth = Offset(
                                 prev.x + (raw.x - prev.x) * alpha,
                                 prev.y + (raw.y - prev.y) * alpha
@@ -780,9 +841,10 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                             activeStroke = activeStroke + smooth
                         },
                         onDragEnd = {
-                            if (activeStroke.isNotEmpty()) strokes.add(activeStroke)
+                            if (activeStroke.isNotEmpty()) strokes.change(strokes.now + listOf(activeStroke))
                             activeStroke = emptyList()
-                        }
+                        },
+                        onDragCancel = { activeStroke = emptyList() }
                     )
                 }
         ) {
@@ -815,7 +877,7 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                 }
             }
 
-            strokes.forEach(::renderStroke)
+            strokes.now.forEach(::renderStroke)
             renderStroke(activeStroke)
         }
 
@@ -832,7 +894,13 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                 style = MaterialTheme.typography.labelSmall
             )
             TextButton(
-                onClick = { strokes.clear() },
+                onClick = { strokes.undo() },
+                enabled = strokes.canUndo,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) { Text("Undo stroke") }
+            TextButton(
+                onClick = { strokes.change(emptyList()) },
+                enabled = strokes.now.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
             ) { Text("Clear") }
         }
@@ -845,6 +913,7 @@ private fun BrushParamSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     valueText: String,
+    onDone: () -> Unit,
     onChange: (Float) -> Unit
 ) {
     Column {
@@ -852,6 +921,6 @@ private fun BrushParamSlider(
             Text(label, color = Color(0xFFD5DAE5))
             Text(valueText, color = Color(0xFF9AA2B4))
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, valueRange = range)
     }
 }
