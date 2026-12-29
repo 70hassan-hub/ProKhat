@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.artcraftandroid.procraft.ui.ActivityKnown
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,8 +39,8 @@ class HarakatPanelTest {
     }
 
     @Test fun everyMarkIsWholeAndHasItsOwnName() {
-        assertEquals(248, marks.size)
-        assertEquals(248, marks.map { it.id }.toSet().size)
+        assertEquals(321, marks.size)
+        assertEquals(321, marks.map { it.id }.toSet().size)
         assertEquals(HarakaShape.entries.toSet(), marks.map { it.shape }.toSet())
         assertEquals(HarakaScript.entries.toSet(), marks.map { it.script }.toSet())
         for (mark in marks) {
@@ -51,20 +52,23 @@ class HarakatPanelTest {
             assertEquals(mark.id, 0f, x.max() + x.min(), .01f)
             assertEquals(mark.id, 0f, y.max() + y.min(), .01f)
         }
-        assertTrue(marks.first().svg().contains("viewBox=\"-1050 -1050 2100 2100\""))
+        for (mark in marks) {
+            val svg = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(mark.svg().byteInputStream())
+            assertEquals(mark.nameEn, svg.getElementsByTagName("title").item(0).textContent)
+        }
     }
 
     @Test fun shapeAndScriptNarrowTheMarks() {
         show()
-        compose.onNodeWithText("Hamza", substring = true).performScrollTo().performClick()
-        val hamzas = marks.filter { it.shape == HarakaShape.HAMZA }
-        for (mark in hamzas) compose.onNodeWithContentDescription(mark.nameEn).assertExists()
+        compose.onNodeWithText("• Damma", substring = true).performScrollTo().performClick()
+        val dammas = marks.filter { it.shape == HarakaShape.DAMMA }
+        for (mark in dammas) compose.onNodeWithContentDescription(mark.nameEn).assertExists()
         compose.onNodeWithContentDescription(marks.first().nameEn).assertDoesNotExist()
         // the notes and buttons are for a mark that is showing
-        compose.onNodeWithContentDescription(hamzas.first().nameEn).assertIsSelected()
+        compose.onNodeWithContentDescription(dammas.first().nameEn).assertIsSelected()
 
         compose.onNodeWithText("Naskh", substring = true).performScrollTo().performClick()
-        val naskh = hamzas.single { it.script == HarakaScript.NASKH }
+        val naskh = dammas.single { it.script == HarakaScript.NASKH }
         compose.onAllNodes(hasAnyAncestor(hasTestTag("harakat marks")) and hasClickAction()).assertCountEquals(1)
         compose.onNodeWithContentDescription(naskh.nameEn).performClick()
         compose.onNodeWithText("+ Trace Guide").performScrollTo().performClick()
@@ -74,5 +78,13 @@ class HarakatPanelTest {
 
         // no naskh ornaments, so that choice is off
         compose.onNodeWithText("Ornaments", substring = true).assertIsNotEnabled()
+    }
+
+    @Test fun anotherShapeStartsFromItsTop() {
+        show()
+        val grid = compose.onNodeWithTag("harakat marks")
+        grid.performScrollToKey(marks.last { it.shape == HarakaShape.MADDA }.id)
+        compose.onNodeWithText("Ornaments", substring = true).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(marks.first { it.shape == HarakaShape.ORNAMENTS }.nameEn).assertIsDisplayed()
     }
 }
