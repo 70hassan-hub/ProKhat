@@ -6,9 +6,12 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidPath
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -41,11 +44,73 @@ internal fun clearMarkPx(a: Offset?, b: Offset?, w: Int, h: Int): Float {
     return if (px.isFinite()) px.coerceAtMost(minOf(w, h) / 2f) else 0f
 }
 
-/** The guide [mark] is put in place by: the selected one, else the last placed, never another mark's. */
-internal fun List<PlacedHarakatGhost>.guideFor(mark: Haraka, selectedId: String?): PlacedHarakatGhost? {
-    val its = filter { it.mark.id == mark.id }
-    return its.firstOrNull { it.instanceId == selectedId } ?: its.lastOrNull()
+/**
+ * The guide [mark] is put in place by: the selected one, if it is this mark's and is [seen]. A guide left
+ * elsewhere put the mark where nobody was looking, as small as the guide was.
+ */
+internal fun List<PlacedHarakatGhost>.guideFor(
+    mark: Haraka, selectedId: String?, seen: (PlacedHarakatGhost) -> Boolean = { true }
+): PlacedHarakatGhost? = firstOrNull { it.instanceId == selectedId && it.mark.id == mark.id && seen(it) }
+
+/**
+ * The middle of the widest part of the [page] seen in a [w] by [h] window beside [panel], all in the
+ * window's pixels: of all that is seen of the page if no part [least] wide is beside the panel.
+ */
+internal fun openMiddle(w: Float, h: Float, page: Rect, panel: Rect?, least: Float): Offset {
+    val seen = page.intersect(Rect(0f, 0f, w, h))
+    if (seen.width <= 0f || seen.height <= 0f) return Offset(w / 2, h / 2)
+    if (panel == null || panel.isEmpty) return seen.center
+    val beside = listOf(seen.copy(right = minOf(seen.right, panel.left)), seen.copy(left = maxOf(seen.left, panel.right)))
+        .maxBy { it.width }
+    return if (beside.width < least) seen.center else beside.center
 }
+
+/** This guide with its middle at [at] on a [w] by [h] canvas, a little aside of any of [others] already there. */
+internal fun PlacedHarakatGhost.placedAt(at: Offset, w: Float, h: Float, others: List<PlacedHarakatGhost>): PlacedHarakatGhost {
+    var next = copy(xFraction = (at.x / w).coerceIn(.05f, .95f), yFraction = (at.y / h).coerceIn(.05f, .95f))
+    // (as many as are there at most, each beside the last)
+    repeat(others.size) {
+        val taken = others.any {
+            abs(it.xFraction - next.xFraction) * w < scalePx / 8 && abs(it.yFraction - next.yFraction) * h < scalePx / 8
+        }
+        if (taken) next = next.another(w, h)
+    }
+    return next
+}
+
+/**
+ * Where the handle that sizes and turns this guide is on a [w] by [h] page: off a [corner] by [out], from
+ * 0, the lower right. Without one, off the first corner that has it on the page.
+ */
+internal fun PlacedHarakatGhost.handleAt(w: Float, h: Float, out: Float, corner: Int = handleCorner(w, h, out)): Offset {
+    val box = mark.outline.getBounds()
+    val turn = Math.toRadians(rotationDeg.toDouble())
+    val x = if (corner % 2 == 0) box.right * scalePx + out else box.left * scalePx - out
+    val y = if (corner < 2) box.bottom * scalePx + out else box.top * scalePx - out
+    return Offset(xFraction * w + (x * cos(turn) - y * sin(turn)).toFloat(), yFraction * h + (x * sin(turn) + y * cos(turn)).toFloat())
+}
+
+/** The corner the handle is off: one with all of it on the page, or the one that has it least far off. */
+internal fun PlacedHarakatGhost.handleCorner(w: Float, h: Float, out: Float): Int = (0..3).minBy {
+    val at = handleAt(w, h, out, it)
+    maxOf(0f, out - at.x, at.x - (w - out)) + maxOf(0f, out - at.y, at.y - (h - out))
+}
+
+/** This guide once its handle has been drawn from [from] to [to]: about its middle, as far and as far round. */
+internal fun PlacedHarakatGhost.drawnBy(from: Offset, to: Offset, w: Float, h: Float): PlacedHarakatGhost {
+    val middle = Offset(xFraction * w, yFraction * h)
+    val a = from - middle
+    val b = to - middle
+    if (a.getDistance() < 1f || b.getDistance() < 1f) return this
+    val turned = Math.toDegrees((atan2(b.y, b.x) - atan2(a.y, a.x)).toDouble()).toFloat()
+    return copy(scalePx = (scalePx * b.getDistance() / a.getDistance()).coerceIn(GUIDE_LEAST_PX, guideMost(w, h)),
+        rotationDeg = (rotationDeg + turned) % 360f)
+}
+
+internal const val GUIDE_LEAST_PX = 24f
+
+/** The longest side a guide may have on a [w] by [h] page. */
+internal fun guideMost(w: Float, h: Float) = maxOf(420f, w, h)
 
 /** The guide under [p] on a [w] by [h] page, the topmost first; one just beside it, within [reach], if none is. */
 internal fun List<PlacedHarakatGhost>.at(p: Offset, w: Float, h: Float, reach: Float): PlacedHarakatGhost? {

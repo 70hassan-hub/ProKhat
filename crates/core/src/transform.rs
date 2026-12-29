@@ -509,15 +509,18 @@ impl State {
 }
 
 impl CanvasSession {
-    /// Whether two fingers at these window points take what the box holds: any of them on it,
-    /// though never a warp's, whose fingers move the canvas.
+    /// Whether two fingers at these window points take what the box holds: any of them on it, or it
+    /// between them (a small box is pinched from outside), though never a warp's, whose fingers move
+    /// the canvas.
     pub(crate) fn fingers_on_box(&self, fingers: impl Iterator<Item = (f32, f32)>) -> bool {
         let st = self.shared.lock();
         let Some(t) = st.transform.as_ref().filter(|_| st.transform_mode != TransformMode::Warp) else {
             return false;
         };
         let frame = t.frame();
-        fingers.filter_map(|(x, y)| st.window_to_canvas(x, y)).any(|p| on_quad(frame, p))
+        let at: Vec<Vec2> = fingers.filter_map(|(x, y)| st.window_to_canvas(x, y)).collect();
+        let between = at.windows(2).any(|p| on_quad(frame, (p[0] + p[1]) * 0.5));
+        between || at.into_iter().any(|p| on_quad(frame, p))
     }
 
     /// Two fingers at these window points take what the box holds.

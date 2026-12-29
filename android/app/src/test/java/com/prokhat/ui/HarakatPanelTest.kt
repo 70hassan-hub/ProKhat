@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -47,7 +48,9 @@ class HarakatPanelTest {
             HarakatGuidePanel(42f, placed, { placed = placed + it }, { placed = emptyList() }, {}, { saved = it },
                 { added = it }, { edited = it }, modifier, selected,
                 onDuplicateGhost = { placed = placed + it.another(1000f, 1000f) },
-                onDeleteGhost = { placed = placed - it }, guideTaps = taps)
+                onDeleteGhost = { placed = placed - it },
+                onChangeGhost = { ghost -> placed = placed.map { if (it.instanceId == ghost.instanceId) ghost else it }; selected = ghost },
+                guideMostPx = 1000f, guideTaps = taps)
         }
     }
 
@@ -84,7 +87,7 @@ class HarakatPanelTest {
         val naskh = dammas.single { it.script == HarakaScript.NASKH }
         compose.onAllNodes(hasAnyAncestor(hasTestTag("harakat marks")) and hasClickAction()).assertCountEquals(1)
         compose.onNodeWithContentDescription(naskh.nameEn).performClick()
-        compose.onNodeWithText("+ Trace Guide").performScrollTo().performClick()
+        compose.onNodeWithText("Tracing guide", substring = true).performScrollTo().performClick()
         assertEquals(naskh.id, placed.single().mark.id)
         compose.onNodeWithText("Export", substring = true).performScrollTo().performClick()
         assertEquals(naskh.id, saved?.id)
@@ -108,7 +111,7 @@ class HarakatPanelTest {
     @Test fun addingToTheCanvasNeedsNoScrolling() {
         // what a tablet on its side leaves the panel
         show(Modifier.height(600.dp))
-        compose.onNodeWithText("+ Trace Guide").assertIsNotDisplayed()
+        compose.onNodeWithText("Tracing guide", substring = true).assertIsNotDisplayed()
         compose.onNodeWithText("Edit as shape", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Add to canvas", substring = true).assertIsDisplayed().performClick()
         assertEquals(marks.first().id, added?.id)
@@ -148,6 +151,80 @@ class HarakatPanelTest {
         compose.waitForIdle()
         compose.onNodeWithText("Add to canvas", substring = true).performClick()
         assertEquals(guide.mark.id, added?.id)
+    }
+
+    @Test fun aSelectedGuideIsSizedAndTurnedByItsSliders() {
+        val guide = PlacedHarakatGhost(mark = marks.first(), scalePx = 100f, rotationDeg = 350f)
+        placed = listOf(guide)
+        show()
+        compose.onNodeWithText("Size · الحجم").assertDoesNotExist()
+        selected = guide
+        compose.waitForIdle()
+        compose.onNodeWithText("Size · الحجم").assertIsDisplayed()
+        compose.onNodeWithText("-10°").assertIsDisplayed()
+        val sliders = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        fun slide(i: Int, to: Float) {
+            sliders[i].performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+            compose.waitForIdle()
+        }
+        slide(0, 640f)
+        assertEquals(640f, placed.single().scalePx, 1f)
+        slide(1, 90f)
+        assertEquals(90f, placed.single().rotationDeg, 1f)
+        assertEquals(640f, placed.single().scalePx, 1f)
+        // at its end the thumb stays there
+        slide(1, 180f)
+        compose.onNodeWithText("180°").assertIsDisplayed()
+        slide(0, 1000f)
+        compose.onNodeWithText("1000 px").assertIsDisplayed()
+    }
+
+    /** One finger, or the pen, which can't pinch. */
+    @Test fun theHandleOfTheSelectedGuideSizesAndTurnsIt() {
+        var guide by mutableStateOf(PlacedHarakatGhost(mark = marks.first(), xFraction = .4f, yFraction = .4f, scalePx = 100f))
+        var select by mutableStateOf<String?>(null)
+        compose.setContent {
+            HarakatCanvasGhostOverlay(listOf(guide), select, { guide = it }, Modifier.requiredSize(300.dp).testTag("page"),
+                onSelectGhost = { select = it }, tapReach = { 30f })
+        }
+        val was = guide
+        fun drag(to: Offset.(Offset) -> Offset) {
+            compose.onNodeWithTag("page").performTouchInput {
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val from = guide.handleAt(w, h, 30f)
+                val middle = Offset(guide.xFraction * w, guide.yFraction * h)
+                down(from)
+                val end = from.to(middle)
+                for (i in 1..8) moveTo(from + (end - from) * (i / 8f))
+                up()
+            }
+            compose.waitForIdle()
+        }
+        // not selected, it has none
+        drag { middle -> middle + (this - middle) * 2f }
+        assertEquals(was, guide)
+        select = was.instanceId
+        compose.waitForIdle()
+        drag { middle -> middle + (this - middle) * 2f }
+        assertEquals(200f, guide.scalePx, 2f)
+        assertEquals(0f, guide.rotationDeg, .5f)
+        assertEquals("it stays where it is", .4f, guide.xFraction, 0f)
+        // a quarter turn, clockwise
+        drag { middle -> (this - middle).let { middle + Offset(-it.y, it.x) } }
+        assertEquals(90f, guide.rotationDeg, 1f)
+        assertEquals(200f, guide.scalePx, 3f)
+        // away from the handle it is moved, as before
+        compose.onNodeWithTag("page").performTouchInput { down(Offset(width * .8f, height * .1f)) }
+        // (as frames come between a finger's moves)
+        for (i in 1..10) {
+            compose.onNodeWithTag("page").performTouchInput { moveBy(Offset(0f, height * .03f)) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("page").performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue("${guide.yFraction}", guide.yFraction > .5f)
+        assertEquals(200f, guide.scalePx, 3f)
     }
 
     @Test fun tappingAGuideOnTheCanvasSelectsIt() {

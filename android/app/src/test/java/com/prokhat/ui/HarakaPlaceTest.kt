@@ -2,6 +2,7 @@ package com.prokhat.ui
 
 import android.app.Application
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import kotlin.math.hypot
 import kotlin.math.max
 import org.junit.Assert.*
@@ -92,7 +93,11 @@ class HarakaPlaceTest {
         val others = PlacedHarakatGhost(mark = other)
         val guides = listOf(first, last, others)
         assertEquals(first, guides.guideFor(mark, first.instanceId))
-        assertEquals(last, guides.guideFor(mark, others.instanceId))
+        // one left elsewhere, or out of sight, doesn't say where a mark goes
+        assertNull(guides.guideFor(mark, others.instanceId))
+        assertNull(guides.guideFor(mark, null))
+        assertNull(guides.guideFor(mark, last.instanceId) { it.xFraction < .5f })
+        assertEquals(last, guides.guideFor(mark, last.instanceId) { it.xFraction > .5f })
         assertNull(listOf(others).guideFor(mark, others.instanceId))
         assertEquals(MarkPlace(Offset(250f, 500f), 80f, 45f), mark.place(first, Offset(700f, 700f), 42f, 1000, 1000))
         assertEquals(MarkPlace(Offset(700f, 600f), 42f * 2.4f), mark.place(null, Offset(700f, 600f), 42f, 1000, 1000))
@@ -110,6 +115,48 @@ class HarakaPlaceTest {
         assertEquals(60f, mark.place(guide, null, 11f, 2048, 2048, seen).side, 0f)
         assertEquals("half of a small canvas", 100f, clearMarkPx(Offset.Zero, Offset(900f, 0f), 200, 400), 0f)
         assertEquals(0f, clearMarkPx(null, Offset.Zero, 200, 400), 0f)
+    }
+
+    /** On a tablet held upright the panel lay over the middle of the page, and new guides under it. */
+    @Test fun aNewGuideIsLaidWhereThePanelIsNot() {
+        val (w, h) = 1840f to 2800f
+        val page = Rect(0f, 700f, w, 2100f)
+        val left = Rect(114f, 172f, 1054f, 2628f)
+        val at = openMiddle(w, h, page, left, 364f)
+        assertTrue("$at", at.x - 162f > left.right && at.x + 162f < w)
+        assertEquals(1400f, at.y, 0f)
+        val right = Rect(w - left.right, left.top, w - left.left, left.bottom)
+        val other = openMiddle(w, h, page, right, 364f)
+        assertTrue("$other", other.x + 162f < right.left && other.x > 162f)
+        assertEquals(page.center, openMiddle(w, h, page, null, 364f))
+        // lying flat, a tall page's open part, not the empty desk beyond it
+        val tall = Rect(750f, 80f, 2050f, 1840f)
+        val flat = openMiddle(2800f, 1840f, tall, left.copy(bottom = 1668f), 364f)
+        assertEquals((1054f + 2050f) / 2, flat.x, 1f)
+        // no room beside it
+        assertEquals(Offset(450f, 500f), openMiddle(900f, 1000f, Rect(0f, 0f, 900f, 1000f), Rect(20f, 100f, 880f, 900f), 364f))
+        // zoomed in, the part of the page that is seen; and with none of it seen, the window's middle
+        assertEquals(Offset(450f, 500f), openMiddle(900f, 1000f, Rect(-2000f, -2000f, 3000f, 3000f), null, 364f))
+        assertEquals(Offset(450f, 500f), openMiddle(900f, 1000f, Rect(-2000f, 0f, -1000f, 900f), left, 364f))
+        // each a little aside of those already there
+        val guide = PlacedHarakatGhost(mark = marks.first(), scalePx = 200f)
+        val laid = mutableListOf<PlacedHarakatGhost>()
+        repeat(3) { laid += guide.copy(instanceId = "$it").placedAt(Offset(1400f, 700f), 2000f, 1000f, laid) }
+        assertEquals(.7f, laid[0].xFraction, .001f)
+        assertEquals(.7f, laid[0].yFraction, .001f)
+        assertEquals(3, laid.map { it.xFraction to it.yFraction }.toSet().size)
+        assertEquals(.95f, guide.placedAt(Offset(9000f, 500f), 2000f, 1000f, emptyList()).xFraction, 0f)
+    }
+
+    @Test fun aGuidesHandleStaysOnThePage() {
+        val guide = PlacedHarakatGhost(mark = marks.first(), xFraction = .5f, yFraction = .5f, scalePx = 200f)
+        assertEquals(0, guide.handleCorner(1000f, 1000f, 30f))
+        for ((x, y) in listOf(.95f to .5f, .95f to .95f, .05f to .95f, .05f to .05f, .5f to .95f)) for (turn in listOf(0f, 45f, 200f)) {
+            val at = guide.copy(xFraction = x, yFraction = y, rotationDeg = turn).handleAt(1000f, 1000f, 30f)
+            assertTrue("$x $y $turn: $at", at.x in 0f..1000f && at.y in 0f..1000f)
+        }
+        // its lower right again, as for every guide with room there
+        assertEquals(guide.handleAt(1000f, 1000f, 30f, 0), guide.handleAt(1000f, 1000f, 30f))
     }
 
     @Test fun outlinesFollowTheMarkAsClosedRings() {
