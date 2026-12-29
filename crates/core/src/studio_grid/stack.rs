@@ -180,7 +180,7 @@ pub enum OverlayKind {
     /// Classical Arabic Calligraphy Lawha (لوحة) Frame & Composition Guide:
     /// Outer margin ratio, double-line Jadwal (جدول) border, corner Tarsim marks, and centered Shamsa medallion.
     CalligraphyLawha {
-        /// Outer margin as a fraction of the shorter edge (0.05..=0.25, default 0.12).
+        /// Outer margin as a fraction of the shorter edge (0..=0.42, default 0.12).
         outer_margin_ratio: f32,
         /// Spacing between outer and inner double Jadwal border lines in pixels.
         jadwal_gap_px: f32,
@@ -857,8 +857,8 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
         } => {
             let cols = (*columns).clamp(1, 32);
             let rows = (*rows).clamp(1, 32);
-            let mx = margin_x_px.clamp(0.0, hw * 0.45);
-            let my = margin_y_px.clamp(0.0, hh * 0.45);
+            let mx = margin_x_px.clamp(0.0, hw * 0.84);
+            let my = margin_y_px.clamp(0.0, hh * 0.84);
             let inner_w = (w - 2.0 * mx).max(1.0);
             let inner_h = (h - 2.0 * my).max(1.0);
             let gx = gutter_x_px.clamp(0.0, inner_w / (cols as f32 * 2.0));
@@ -1498,7 +1498,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             show_corner_ticks,
         } => {
             let min_edge = w.min(h);
-            let margin = min_edge * outer_margin_ratio.clamp(0.05, 0.28);
+            let margin = min_edge * outer_margin_ratio.clamp(0.0, 0.42);
             let gap = jadwal_gap_px.clamp(4.0, 64.0);
 
             // Outer sheet edge

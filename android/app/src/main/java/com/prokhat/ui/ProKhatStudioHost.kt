@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,7 +81,7 @@ fun builtInAharPaperPresets(): List<AharPaperPreset> = listOf(
 
 // Apply the same canvas-to-window affine transform to both drawing and hit-testing.
 @Composable
-private fun DocumentViewport(vm: CanvasViewModel, width: Int, height: Int, content: @Composable () -> Unit) {
+private fun DocumentViewport(vm: CanvasViewModel, width: Int, height: Int, past: Boolean = false, content: @Composable () -> Unit) {
     Layout(content = { Box(Modifier.fillMaxSize()) { content() } },
         modifier = Modifier.fillMaxSize().clipToBounds()) { children, bounds ->
         val page = children.single().measure(Constraints.fixed(width, height))
@@ -93,7 +94,7 @@ private fun DocumentViewport(vm: CanvasViewModel, width: Int, height: Int, conte
                 scaleX = kotlin.math.hypot(m[0], m[1])
                 scaleY = if (m[0]*m[3] < m[1]*m[2]) -scaleX else scaleX
                 rotationZ = kotlin.math.atan2(m[1], m[0]) * 180f / kotlin.math.PI.toFloat()
-                clip = true
+                clip = !past
             }
         }
     }
@@ -286,6 +287,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     val brushes = remember { History(StudioBrushes.at(firstSets, pens.pen.id)) }
     var visit by remember { mutableStateOf(0) }
     val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasPixels
+    val pageSize = Size(canvasWidthPx.toFloat(), canvasHeightPx.toFloat())
     val paintWidthPx = remember(vm.size, vm.currentBrush, vm.tool) { session.prokhatWidth() }
     val activeMainBrushSizePx = pens.nibOfPx ?: paintWidthPx
     // the library's brush in hand, if it isn't one of the studio's pens
@@ -516,7 +518,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
 
     Box(Modifier.fillMaxSize()) {
         if (canvasWidthPx in 1..32767 && canvasHeightPx in 1..32767) {
-            DocumentViewport(vm, canvasWidthPx, canvasHeightPx) {
+            DocumentViewport(vm, canvasWidthPx, canvasHeightPx, past = guides.bleedsPast(pageSize)) {
                 MultiGridCanvasOverlay(guides,
                     selectedGridId.takeIf { available && activeDrawer == ProKhatDrawerTab.GRIDS },
                     // (a hidden background shows what is round the canvas)
@@ -675,7 +677,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                         canRedo = grids.canRedo,
                         onUndo = { grids.undo() },
                         onRedo = { grids.redo() },
-                        onHold = { heldGrid = it; if (it == null) grids.settle() }
+                        onHold = { heldGrid = it; if (it == null) grids.settle() },
+                        page = pageSize
                     )
                 }
             }

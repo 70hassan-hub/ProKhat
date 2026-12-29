@@ -89,8 +89,10 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
         if (before==next) return
         if (before!=null) {
             undo.add(before)
-            // Layer-only history shares its geometry. Bound full mesh snapshots separately.
-            while (undo.size>40 || undo.asReversed().distinctBy { it.design.mesh }.size>8) undo.removeAt(0)
+            undo.keepNearest { step ->
+                listOf<Pair<Any, Long>>(step.design.mesh to step.design.mesh.bytes) +
+                    step.design.layers.map { it.cells to it.cells.size * CELL_BYTES }
+            }
         }
         redo.clear()
         revision=next
@@ -235,6 +237,10 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
             if (place) {
                 val image=withContext(Dispatchers.Default) { files.picture(r.design) }
                 check(folder==vm.artworkFolder() && vm.canvasSize()==size)
+                if (!session.canvasMade()) {
+                    message="Draft saved. The canvas is still being prepared: try again in a moment."
+                    return@task
+                }
                 if (session.insertImage(image,false)==null) {
                     message="Draft saved. No room for a paint layer."
                     return@task

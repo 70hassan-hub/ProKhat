@@ -1,6 +1,7 @@
 package io.github.artcraftandroid.procraft.ui
 
 import io.github.artcraftandroid.procraft.InterfaceSwitch
+import io.github.artcraftandroid.procraft.InsertFrom
 import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.content.Context
@@ -208,47 +209,17 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
             vm.exportPlugin(e)?.let { offerToShare(vm, context, listOf(it), e.mime) }
         }
     }
-    // whether the picture being picked or taken goes on a private layer
-    var privately by remember { mutableStateOf(false) }
-    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { vm.insertPicture(it, privately) }
-    }
-    val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { vm.insertPicture(it, privately) }
-    }
-    // the camera writes its picture to a file of ours, which goes in like a photo
-    val photo = remember {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        FileProvider.getUriForFile(context, context.packageName + ".files", File(dir, "camera.jpg"))
-    }
-    val takePhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { taken ->
-        if (taken) vm.insertPicture(photo, privately)
-    }
-    fun file(private: Boolean) {
-        privately = private
-        // a video's frames come in too
-        pickFile.launchOrTell(arrayOf("image/*", "video/*"), context)
-    }
-    fun photoFrom(private: Boolean) {
-        privately = private
-        pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo), context)
-    }
-    fun camera(private: Boolean) {
-        privately = private
-        runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") }
-    }
+    fun insert(from: InsertFrom, private: Boolean = false) = vm.askInsert(from, private)
     val model = vm.modelOpen
     val tabs = if (model) ModelTabs else Tabs
-    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { pickFile.launchOrTell(arrayOf("image/*"), context) },
-        pickPhoto = { pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context) },
-        takePhoto = { runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") } },
+    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { insert(InsertFrom.FILE) }, pickPhoto = { insert(InsertFrom.PHOTO) }, takePhoto = { insert(InsertFrom.CAMERA) },
     ) else when (shownTab) {
         0 -> listOf(
             // swiped to the left, the first three and Paste put what they bring on a private layer
             listOf(
-                Act(tr("Insert a file"), private = tr("Insert a private file"), onPrivate = { file(true) }) { file(false) },
-                Act(tr("Insert a photo"), private = tr("Insert a private photo"), onPrivate = { photoFrom(true) }) { photoFrom(false) },
-                Act(tr("Take a photo"), private = tr("Take a private photo"), onPrivate = { camera(true) }) { camera(false) },
+                Act(tr("Insert a file"), private = tr("Insert a private file"), onPrivate = { insert(InsertFrom.FILE, true) }) { insert(InsertFrom.FILE) },
+                Act(tr("Insert a photo"), private = tr("Insert a private photo"), onPrivate = { insert(InsertFrom.PHOTO, true) }) { insert(InsertFrom.PHOTO) },
+                Act(tr("Take a photo"), private = tr("Take a private photo"), onPrivate = { insert(InsertFrom.CAMERA, true) }) { insert(InsertFrom.CAMERA) },
                 Act(tr("Add text")) { vm.addText() },
             ),
             // Paste is grey until something has been cut or copied

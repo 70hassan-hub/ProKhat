@@ -425,7 +425,9 @@ const PACED_LOOK: std::time::Duration = std::time::Duration::from_millis(1);
 /// back): no more than half the layers' textures' budget, where there is one (a device of little
 /// memory), so the history never leaves the layers worked on too little room to stay on the GPU;
 /// but never less than the least (a budget that small isn't a device's).
-const MAX_UNDO: usize = 100;
+const MAX_UNDO: usize = 500;
+/// The steps kept whatever whole layers they hold on to (a layer deleted, or merged down).
+const SURE_UNDO: usize = 100;
 const MAX_UNDO_BYTES: u64 = 768 << 20;
 /// The mask of an adjustment painted on is kept, to undo a stroke painting it, where the stroke
 /// reaches as it goes: in a rectangle grown to a grid of this many pixels, so a stroke going on
@@ -9582,8 +9584,30 @@ impl Canvas {
         }
     }
 
+    /// What the layers only the history refers to take, bytes: their textures, or their pixels
+    /// kept compressed.
+    fn hidden_bytes(&self, doc: &Document) -> u64 {
+        let shown: HashSet<LayerId> = doc.layer_ids().collect();
+        let steps = self.undo.iter().chain(&self.redo);
+        let hidden: HashSet<LayerId> =
+            steps.filter_map(|s| s.doc.as_ref()).flat_map(|d| d.layer_ids()).filter(|id| !shown.contains(id)).collect();
+        let whole = u64::from(self.width) * u64::from(self.height) * 4;
+        let packed = |id| self.parked.get(id).map_or(0, |p| p.lz4.len() as u64);
+        hidden.iter().map(|id| if self.layers.contains_key(id) { whole } else { packed(id) }).sum()
+    }
+
+    /// Layers the document has let go of, whole ones, stay for the history to bring back: past
+    /// `most` bytes of them the oldest steps go, but never the nearest [`SURE_UNDO`].
+    fn trim_hidden(&mut self, doc: &Document, most: u64) {
+        while self.undo.len() > SURE_UNDO && self.hidden_bytes(doc) > most {
+            let dropped = self.undo.remove(0);
+            self.keep_spare_snapshot(dropped);
+        }
+    }
+
     /// Drops the textures of layers that neither the document nor the history refers to.
     fn collect_layers(&mut self, doc: &Document) {
+        self.trim_hidden(doc, self.history_most());
         let mut keep: HashSet<LayerId> = doc.layer_ids().collect();
         for step in self.undo.iter().chain(self.redo.iter()) {
             if let Some(d) = &step.doc {
@@ -13694,7 +13718,7 @@ impl Canvas {
 
     /// Keeps at most `most` undo steps from now on (one at least, [`MAX_UNDO`] at most), the oldest
     /// let go now past that: for a canvas nobody undoes on. The brush studio's drawing pad, its
-    /// strokes drawn again at each change of the brush, held a step for each of them, a hundred
+    /// strokes drawn again at each change of the brush, held a step for each of them, hundreds
     /// deep, each with its pixels on the GPU.
     pub fn keep_steps(&mut self, most: usize) {
         self.steps_most = most.clamp(1, MAX_UNDO);
@@ -21446,6 +21470,41 @@ mod tests {
         assert!(!canvas.take_smudge_refused());
         assert_eq!(canvas.steps_made(), steps + 1);
         assert_ne!(canvas.read_layer(&gpu, id).unwrap(), before);
+    }
+
+    /// Steps by the hundred each keeping a layer let go of: past the bytes these may take the
+    /// oldest go, the nearest hundred never, and those still undo.
+    #[test]
+    fn layers_only_the_history_keeps_are_bound() {
+        use procraft_engine::document::Document;
+        use procraft_engine::stroke::Stamp;
+        let Ok(gpu) = Gpu::headless() else { return };
+        let stamp = Stamp::round(procraft_engine::geom::Vec2::new(8.0, 8.0), 8.0, 1.0);
+        let mut doc = Document::new(16, 16);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let below = doc.current();
+        for _ in 0..130 {
+            let layer = doc.add_layer();
+            canvas.begin_stroke(layer, StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0));
+            canvas.add_stamps(&[stamp]);
+            canvas.end_stroke();
+            let before = doc.clone();
+            canvas.merge_down(layer, below, before, None);
+            assert!(doc.finish_merge_down(layer));
+            canvas.render(&gpu, &mut doc, None);
+        }
+        assert_eq!(canvas.undo_steps(), 260);
+        let one = 16 * 16 * 4;
+        assert_eq!(canvas.hidden_bytes(&doc), 130 * one);
+        // 80 of them hold 160 steps
+        canvas.trim_hidden(&doc, 80 * one);
+        assert_eq!(canvas.hidden_bytes(&doc), 80 * one);
+        assert!((159..=161).contains(&canvas.undo_steps()), "{}", canvas.undo_steps());
+        canvas.trim_hidden(&doc, 0);
+        assert_eq!(canvas.undo_steps(), SURE_UNDO);
+        canvas.undo();
+        canvas.render(&gpu, &mut doc, None);
+        assert_eq!(doc.layers().len(), 2);
     }
 
     /// How far two pictures differ: the most any channel does, and how many channels differ at all.

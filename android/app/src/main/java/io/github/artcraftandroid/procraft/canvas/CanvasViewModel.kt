@@ -4032,11 +4032,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun openMostRecent() {
         if (opening || session != null) return
         viewModelScope.launch {
-            var waited = 0L
-            while (windowPx.width <= 1 && waited < WINDOW_WAIT_MS) {
-                kotlinx.coroutines.delay(CANVAS_POLL_MS)
-                waited += CANVAS_POLL_MS
-            }
+            awaitWindow()
             val a = withContext(Dispatchers.IO) { store.mostRecent() } ?: return@launch
             openArtwork(a)
         }
@@ -5123,6 +5119,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun paste(image: io.github.artcraftandroid.procraft.core.ThumbnailImage, private: Boolean, fromSelection: Boolean = false) {
         val s = session
+        if (s != null && preparing(s)) return
         // on a model it is placed on the surface, not in the texture
         if (s != null && modelOpen && !modelFlat) {
             closePanels()
@@ -5657,13 +5654,74 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Opens the window a picture to insert is picked or taken in, given by the activity, which hands
+     * what comes to [insertAsked].
+     */
+    var insertPicker: ((io.github.artcraftandroid.procraft.InsertAsk) -> Unit)? = null
+
+    /** Asks for a picture to insert, on a [private] layer or not (a video's frames too, but on a model). */
+    fun askInsert(from: io.github.artcraftandroid.procraft.InsertFrom, private: Boolean) {
+        insertPicker?.invoke(io.github.artcraftandroid.procraft.InsertAsk(from, video = !modelOpen, private, artworkDir))
+    }
+
+    /**
+     * The picture [ask]ed for comes in. The app ended behind the window it was picked in, its
+     * artwork is opened again first; not where another one was opened meanwhile.
+     */
+    fun insertAsked(uri: android.net.Uri, ask: io.github.artcraftandroid.procraft.InsertAsk) {
+        val dir = ask.artwork
+        when {
+            session != null && (dir == null || dir == artworkDir) -> insertPicture(uri, ask.private)
+            session == null && dir != null -> viewModelScope.launch {
+                awaitWindow()
+                while (opening) kotlinx.coroutines.delay(CANVAS_POLL_MS)
+                if (session == null) withContext(Dispatchers.IO) { store.artworkAt(dir) }?.let { openArtwork(it) }
+                while (opening) kotlinx.coroutines.delay(CANVAS_POLL_MS)
+                if (session != null && artworkDir == dir) insertPicture(uri, ask.private) else message = INSERT_NOWHERE
+            }
+            else -> message = INSERT_NOWHERE
+        }
+    }
+
+    /** Waits for the window to have its size, which an artwork opens to fit. */
+    private suspend fun awaitWindow() {
+        var waited = 0L
+        while (windowPx.width <= 1 && waited < WINDOW_WAIT_MS) {
+            kotlinx.coroutines.delay(CANVAS_POLL_MS)
+            waited += CANVAS_POLL_MS
+        }
+    }
+
+    /** Whether [s]'s canvas is still being made, so nothing can be put in it: that is told. */
+    internal fun preparing(s: CanvasSession): Boolean {
+        if (s.canvasMade()) return false
+        message = STILL_PREPARING
+        return true
+    }
+
+    /**
+     * Waits for [s]'s canvas, made a while after its artwork opens: a picture put in before it has
+     * nowhere to be drawn. False, told where it is still open, if it wasn't made.
+     */
+    private suspend fun awaitCanvas(s: CanvasSession): Boolean {
+        val made = kotlinx.coroutines.withTimeoutOrNull(CANVAS_WAIT_MS) {
+            while (session === s && !s.canvasMade()) kotlinx.coroutines.delay(CANVAS_POLL_MS)
+            session === s
+        }
+        if (made == null) message = tr("This picture can't be opened.")
+        return made == true
+    }
+
+    /**
      * A photo or picture file comes in as a new layer, fitted to the canvas, ready to transform; a
      * [private] one is left out of the gallery's thumbnail.
      */
     fun insertPicture(uri: android.net.Uri, private: Boolean = false) {
         if (session == null) return
+        // (a transform under way is kept: the picture's own starts after it)
+        if (transforming) endTransform(true)
         closePanels()
-        val type = getApplication<Application>().contentResolver.getType(uri)
+        val type = runCatching { getApplication<Application>().contentResolver.getType(uri) }.getOrNull()
         if (type?.startsWith("video/") == true) {
             insertFrames(uri, private)
             return
@@ -5702,6 +5760,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun insertPictureNow(uri: android.net.Uri, private: Boolean, transform: Boolean): Boolean {
         val s = session ?: return false
+        if (!awaitCanvas(s)) return false
         val resolver = getApplication<Application>().contentResolver
         val type = withContext(Dispatchers.IO) { runCatching { resolver.getType(uri) }.getOrNull() }
         // a moving GIF: its frames, as a video's (a still one is a picture)
@@ -5749,6 +5808,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun insertShape(image: io.github.artcraftandroid.procraft.core.ThumbnailImage, x: Int, y: Int, name: String): Boolean {
         val s = session ?: return false
+        if (preparing(s)) return false
         if (transforming) endTransform(true)
         closePanels()
         // on a model it is placed on the surface, as a picture is
@@ -5813,6 +5873,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** [insertFrames] done here; whether any frame came in. */
     private suspend fun insertFramesNow(uri: android.net.Uri, private: Boolean): Boolean {
         val s = session ?: return false
+        if (!awaitCanvas(s)) return false
         val fps = (animation?.fps?.toInt() ?: DEFAULT_FPS).coerceIn(1, 60)
         var added = 0
         var full = false
@@ -7503,11 +7564,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun openFolder(dir: File) {
         if (opening || session != null) return
         viewModelScope.launch {
-            var waited = 0L
-            while (windowPx.width <= 1 && waited < WINDOW_WAIT_MS) {
-                kotlinx.coroutines.delay(CANVAS_POLL_MS)
-                waited += CANVAS_POLL_MS
-            }
+            awaitWindow()
             val a = withContext(Dispatchers.IO) { store.artworkAt(dir) } ?: return@launch
             openArtwork(a)
         }
@@ -11509,6 +11566,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         private val NO_ROOM_TO_IMPORT get() = tr("There isn't enough room on this device to import this file.")
+        /** Said in both languages, as ProKhat's own screens are. */
+        private const val STILL_PREPARING = "The canvas is still being prepared: try again in a moment · لا يزال تجهيز اللوحة جارياً: حاول بعد لحظات"
+        private const val INSERT_NOWHERE = "The picture had no artwork to go in: open one, then insert it again · لم تجد الصورة عملاً لإدراجها فيه: افتح عملاً ثم أدرجها مرة أخرى"
         private const val IMPORT_CREEP_TO = 0.95f
 
         private const val IMPORT_CREEP = 0.03f

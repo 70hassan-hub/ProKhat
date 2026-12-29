@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /** The studio's sets, and which set and pen are on show, so Undo goes back to where a change was made. */
 internal data class StudioBrushes(val sets: List<CalligraphyBrushSetUi>, val set: String?, val pen: String?) {
@@ -21,7 +23,7 @@ internal data class StudioBrushes(val sets: List<CalligraphyBrushSetUi>, val set
 }
 
 /** A value with its own Undo and Redo, [limit] steps back at most. */
-internal class History<T>(first: T, private val limit: Int = 60) {
+internal class History<T>(first: T, private val limit: Int = 300) {
     var now by mutableStateOf(first)
         private set
     private val before = mutableStateListOf<T>()
@@ -56,4 +58,22 @@ internal class History<T>(first: T, private val limit: Int = 60) {
         to.add(now)
         now = from.removeAt(from.lastIndex)
     }
+}
+
+/**
+ * Lets the oldest steps go, past [most] or once what they hold takes more than [room] bytes. [parts]
+ * tells the things a step holds and about how many bytes each takes; one that steps share counts
+ * once. The newest eight always stay.
+ */
+internal fun <T> MutableList<T>.keepNearest(most: Int = 300, room: Long = 48L shl 20, parts: (T) -> List<Pair<Any, Long>>) {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+    var held = 0L
+    var kept = 0
+    for (step in asReversed()) {
+        if (kept == most) break
+        for ((part, bytes) in parts(step)) if (seen.add(part)) held += bytes
+        if (held > room && kept >= 8) break
+        kept++
+    }
+    repeat(size - kept) { removeAt(0) }
 }
