@@ -5319,10 +5319,4 @@ pub(crate) fn grain_start(seed: u32) -> [f32; 2] {
 #[allow(dead_code, unused_imports)]
 mod studio_grid;
 use studio_grid::{generate_geometry, snap_point, CircleGuide, LineSegment, LogoGridConfig, MAX_DIVISIONS, MIN_DIVISIONS, PHI};
-#[allow(dead_code)]
-#[path = "../../../prokhat/v9/crates/arabic-calligraphy-brushes/src/model.rs"]
-mod model;
-#[allow(dead_code)]
-#[path = "../../../prokhat/v9/crates/arabic-calligraphy-brushes/src/harakat.rs"]
-mod qalam_marks;
 mod prokhat;

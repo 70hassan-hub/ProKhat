@@ -33,7 +33,6 @@ import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.prokhatGridSvg
-import io.github.artcraftandroid.procraft.core.prokhatMarkSvg
 import io.github.artcraftandroid.procraft.ui.Pc
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -438,7 +437,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                         },
                         onSwitchToMatchedHarakatBrush = pens::useHarakat,
                         onExportHarakatSvg = { mark ->
-                            saveVector(mark.id) { prokhatMarkSvg(mark.id, activeMainBrushSizePx) }
+                            saveVector(mark.id) { mark.svg() }
                         }
                     )
                 }
