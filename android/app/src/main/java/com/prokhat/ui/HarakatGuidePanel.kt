@@ -3,8 +3,11 @@ package com.prokhat.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,6 +56,7 @@ data class PlacedHarakatGhost(
 /**
  * The guides over the page, which is laid out in canvas pixels. With [onSelectGhost] a tap on one
  * selects it, or within [tapReach] of one, which is in canvas pixels too and so follows the zoom.
+ * The selected one is moved and pinched anywhere on the page, or sized and turned by the handle at its corner.
  */
 @Composable
 fun HarakatCanvasGhostOverlay(
@@ -70,6 +74,9 @@ fun HarakatCanvasGhostOverlay(
     val placed by rememberUpdatedState(ghosts)
     val select by rememberUpdatedState(onSelectGhost)
     val reach by rememberUpdatedState(tapReach)
+    val onUpdate by rememberUpdatedState(onUpdateGhost)
+    // the corner whose handle is being drawn, so it doesn't change for another on the way
+    var corner by remember { mutableStateOf<Int?>(null) }
     val tapMod = if (onSelectGhost != null) {
         modifier.pointerInput(Unit) {
             detectTapGestures { p ->
@@ -89,10 +96,33 @@ fun HarakatCanvasGhostOverlay(
                     active.copy(
                         xFraction = (active.xFraction + pan.x / w).coerceIn(0.05f, 0.95f),
                         yFraction = (active.yFraction + pan.y / h).coerceIn(0.05f, 0.95f),
-                        scalePx = (active.scalePx * zoom).coerceIn(24f, maxOf(420f, w, h)),
+                        scalePx = (active.scalePx * zoom).coerceIn(GUIDE_LEAST_PX, guideMost(w, h)),
                         rotationDeg = (active.rotationDeg + rotation) % 360f
                     )
                 )
+            }
+        }.pointerInput(active.instanceId, "handle") {
+            // the handle, by one finger or the pen: before the guide's own move and pinch, which it stops
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val held = latest ?: return@awaitEachGesture
+                val w = size.width.coerceAtLeast(1).toFloat()
+                val h = size.height.coerceAtLeast(1).toFloat()
+                val out = reach()
+                if (out <= 0f) return@awaitEachGesture
+                // (a guide grown past the page's edges has its corners off it: the handle is held at the edge)
+                val at = held.handleAt(w, h, out).let { Offset(it.x.coerceIn(0f, w), it.y.coerceIn(0f, h)) }
+                if ((down.position - at).getDistance() > out * 1.5f) return@awaitEachGesture
+                down.consume()
+                corner = held.handleCorner(w, h, out)
+                try {
+                    drag(down.id) {
+                        it.consume()
+                        onUpdate(held.drawnBy(down.position, it.position, w, h))
+                    }
+                } finally {
+                    corner = null
+                }
             }
         }
     } else {
@@ -101,6 +131,14 @@ fun HarakatCanvasGhostOverlay(
 
     Canvas(modifier = gestureMod.fillMaxSize()) {
         for (g in ghosts) drawGhost(g, g.instanceId == selectedGhostId)
+        val out = tapReach()
+        if (active != null && out > 0f) {
+            val at = active.handleAt(size.width, size.height, out, corner ?: active.handleCorner(size.width, size.height, out))
+                .let { Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)) }
+            drawLine(Color(0xFFDF8856), Offset(active.xFraction * size.width, active.yFraction * size.height), at, out / 10)
+            drawCircle(Color(0xFFDF8856), out * 0.7f, at)
+            drawCircle(Color.White, out * 0.7f, at, style = Stroke(out / 6))
+        }
     }
 }
 
@@ -132,6 +170,9 @@ fun HarakatGuidePanel(
     selectedGhost: PlacedHarakatGhost? = null,
     onDuplicateGhost: (PlacedHarakatGhost) -> Unit = {},
     onDeleteGhost: (PlacedHarakatGhost) -> Unit = {},
+    onChangeGhost: (PlacedHarakatGhost) -> Unit = {},
+    /** The largest size a guide may be given here, in canvas pixels. */
+    guideMostPx: Float = 420f,
     /** How many taps guides have had: another on the one selected shows its mark again. */
     guideTaps: Int = 0,
     /** The canvas pixels a new guide needs to show clearly, as the canvas is seen now. */
@@ -208,6 +249,15 @@ fun HarakatGuidePanel(
                         OutlinedButton(onClick = { onDeleteGhost(selectedGhost) }, modifier = Modifier.weight(1f)) {
                             Text("Delete · احذف", color = Color(0xFFFF8888))
                         }
+                    }
+                    BrushParamSlider("Size · الحجم", selectedGhost.scalePx.coerceIn(GUIDE_LEAST_PX, guideMostPx),
+                        GUIDE_LEAST_PX..guideMostPx, "${selectedGhost.scalePx.roundToInt()} px", {}) {
+                        onChangeGhost(selectedGhost.copy(scalePx = it))
+                    }
+                    // (-180 to 180, straight in the middle)
+                    val turn = (selectedGhost.rotationDeg % 360f).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it }
+                    BrushParamSlider("Turn · الدوران", turn, -180f..180f, "${turn.roundToInt()}°", {}) {
+                        onChangeGhost(selectedGhost.copy(rotationDeg = it))
                     }
                 }
 
@@ -314,7 +364,7 @@ fun HarakatGuidePanel(
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("+ Trace Guide")
+                                Text("Tracing guide · دليل للتتبع", textAlign = TextAlign.Center)
                             }
                         }
 
@@ -350,7 +400,7 @@ fun HarakatGuidePanel(
             }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onAddToCanvas(selectedMark) }, modifier = Modifier.weight(1f)) {
-                    Text("Add to canvas · أضف للوحة", textAlign = TextAlign.Center)
+                    Text("+ Add to canvas · أضف للوحة", textAlign = TextAlign.Center)
                 }
                 FilledTonalButton(onClick = { onEditAsShape(selectedMark) }, modifier = Modifier.weight(1f)) {
                     Text("Edit as shape · حرّر كشكل", textAlign = TextAlign.Center)

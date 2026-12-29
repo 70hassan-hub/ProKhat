@@ -1,4 +1,4 @@
-//! Two fingers in a transform. With one of them on the box, what it holds goes with them: moved,
+//! Two fingers in a transform. With one of them on the box, or the box between them, what it holds goes with them: moved,
 //! turned and scaled as a whole, whichever kind of transform is on (the box stays the shape it
 //! is); a pinch set off the box moves the canvas, as a warp's always does. Held still and lifted,
 //! they are the tap they would be anywhere.
@@ -127,6 +127,23 @@ mod tests {
         let before = view(&s);
         pinch(&s, 90.0, 150.0, 2.0);
         assert_eq!(view(&s), before);
+    }
+
+    /// A mark just added is small: fingers put either side of it to size it are both off its box.
+    #[test]
+    fn a_box_between_two_fingers_is_scaled_by_them() {
+        let s = open(TransformMode::Uniform);
+        s.shared.lock().transform = Some(Transform::new(190.0, 140.0, 20.0, 20.0, Vec::new()));
+        let view_was = view(&s);
+        pinch(&s, 200.0, 150.0, 3.0);
+        assert_eq!(view(&s), view_was);
+        let now = corners(&s);
+        assert!(now[2] - now[0] > 20.0 * 1.5, "{now:?}");
+        // beside it, not round it, the canvas is what they move
+        let was = corners(&s);
+        pinch(&s, 300.0, 150.0, 2.0);
+        assert_eq!(corners(&s), was);
+        assert_ne!(view(&s), view_was);
     }
 
     #[test]

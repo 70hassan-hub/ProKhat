@@ -4359,6 +4359,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun closeArtwork(then: (() -> Unit)? = null) {
         if (leaving) return
+        beforeClosing?.invoke()
         endFilling()
         endLayerOpacity()
         endTransform(true)
@@ -4902,6 +4903,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     var studioPrefs by mutableStateOf(com.prokhat.store.ProKhatPrefsStore(getApplication<Application>()).loadMPencilPrefs())
     var qalamShortcut: (() -> Unit)? = null
+
+    /** What the calligraphy studio, if it is open, has to do before the artwork closes. */
+    var beforeClosing: (() -> Unit)? = null
 
     fun applyStudioQalam(json: String): Boolean {
         val s = session ?: return false

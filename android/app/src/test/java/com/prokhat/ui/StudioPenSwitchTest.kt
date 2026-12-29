@@ -69,6 +69,44 @@ class StudioPenSwitchTest {
         assertEquals(300f, paint.width)
     }
 
+    @Test fun aPenChangedInTheStudioIsWrittenWithOnceItIsLeft() {
+        val pens = open()
+        pens.apply(ruqah)
+        paint.width = 90f // the side slider
+        val turned = ruqah.copy(angleDeg = 30f)
+        assertTrue(pens.left(turned, ruqah))
+        assertEquals(30f, paint.pen?.angleDeg)
+        assertEquals("only its angle was changed", 90f, paint.width)
+        // its own size changed, it has that
+        assertTrue(pens.left(turned.copy(defaultSizePx = 50f), turned))
+        assertEquals(50f, paint.width)
+        // another pen changed there is taken up, one looked at is not
+        val now = pens.pen
+        assertFalse(pens.left(thuluth, thuluth))
+        assertFalse(pens.left(now, now))
+        assertEquals(now, pens.pen)
+        assertTrue(pens.left(thuluth.copy(aspectRatio = .3f), thuluth))
+        assertEquals("qalam_thuluth", paint.pen?.id)
+        assertEquals(thuluth.defaultSizePx, paint.width)
+        // a new copy too
+        assertTrue(pens.left(ruqah.copy(id = "mine"), null))
+        assertEquals("mine", pens.pen.id)
+    }
+
+    @Test fun changesLeftWithoutApplyBeforeReachThePenInHand() {
+        val pens = open()
+        pens.apply(ruqah)
+        val turned = ruqah.copy(angleDeg = 30f)
+        assertTrue(pens.left(turned, turned))
+        assertEquals(30f, paint.pen?.angleDeg)
+        // but a library brush isn't put down for a pen only looked at
+        paint.library = StudioLibraryBrush("Inking", 0, "Dry Ink", 3)
+        assertFalse(pens.left(turned.copy(angleDeg = 40f), turned.copy(angleDeg = 40f)))
+        assertNotNull(paint.library)
+        assertTrue(pens.left(turned.copy(angleDeg = 40f), turned))
+        assertNull(paint.library)
+    }
+
     @Test fun reopeningAnArtworkKeepsThePenAndTheMode() {
         open().apply { apply(ruqah.copy(angleDeg = 58f)); toggle(10f) }
         val again = open()

@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import io.github.artcraftandroid.procraft.core.PadStroke
 import io.github.artcraftandroid.procraft.ui.ActivityKnown
 import org.junit.Assert.*
 import org.junit.Rule
@@ -41,6 +42,7 @@ class BrushStudioLayoutTest {
     private var held: Any? = null
     private val pen get() = brushes.now.shown
     private var back = 0
+    private var padInk: PadInk? = null
 
     private fun show() {
         compose.setContent {
@@ -51,7 +53,7 @@ class BrushStudioLayoutTest {
                     { brushes.change(brushes.now.copy(sets = it), held) },
                     { set, shown -> brushes.amend(brushes.now.copy(set = set, pen = shown)) },
                     {}, {}, onHold = { held = it; if (it == null) brushes.settle() },
-                    activeSetId = brushes.now.set, visit = visit)
+                    activeSetId = brushes.now.set, visit = visit, padInk = padInk)
             }
         }
         compose.waitForIdle()
@@ -254,6 +256,49 @@ class BrushStudioLayoutTest {
         compose.onNodeWithText("Undo stroke").performClick()
         compose.onNodeWithText("Clear").assertIsNotEnabled()
         compose.onNodeWithText("Undo stroke").assertIsNotEnabled()
+    }
+
+    /** The engine draws the pad: each change of the pen and each stroke asks for it again, the head's place the same. */
+    @Test fun thePadIsDrawnAgainForEverySettingAndStroke() {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<Pair<ArabicCalligraphyBrushUi, List<PadStroke>>>())
+        val heads = java.util.Collections.synchronizedSet(mutableSetOf<Float>())
+        padInk = { pen, strokes, size, aside, head ->
+            asked += pen to strokes
+            heads += aside
+            assertTrue(head > 1f && head < size.height)
+            androidx.compose.ui.graphics.ImageBitmap(size.width, size.height)
+        }
+        show()
+        compose.waitUntil(5000) { asked.isNotEmpty() }
+        assertEquals(naskh, asked.last().first)
+        assertTrue(asked.last().second.isEmpty())
+        val sliders = compose.onAllNodes(hasSetProgress())
+        for (i in 0 until sliders.fetchSemanticsNodes().size) {
+            val before = pen
+            val slider = sliders[i].fetchSemanticsNode()
+            val at = slider.config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
+            val to = if (at.current < at.range.endInclusive) at.range.endInclusive else at.range.start
+            compose.runOnIdle { slider.config[SemanticsActions.SetProgress].action!!(to) }
+            compose.waitForIdle()
+            assertNotEquals("slider $i", before, pen)
+            compose.waitUntil(5000) { asked.last().first == pen }
+        }
+        compose.onNodeWithText("Full Azimuth").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.waitUntil(5000) { asked.last().first.angleMode == QalamAngleMode.AZIMUTH_FOLLOW }
+        compose.onNodeWithTag("test pad").performTouchInput { swipe(center, centerRight - percentOffset(.1f, 0f)) }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { asked.last().second.size == 1 }
+        assertTrue(asked.last().second.single().samples.size > 2)
+        // over the head nothing is written
+        compose.onNodeWithTag("test pad").performTouchInput { swipe(percentOffset(.05f, .3f), percentOffset(.2f, .7f)) }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { true }
+        assertEquals(1, asked.last().second.size)
+        val room = heads.single()
+        assertTrue(asked.last().second.single().samples.all { it.x > room })
+        assertEquals("the head's room, always the same", 1, heads.size)
+        assertTrue("$heads", heads.single() > 20f)
     }
 
     @Test fun theBoardLeavesTheBarsAroundItAlone() {

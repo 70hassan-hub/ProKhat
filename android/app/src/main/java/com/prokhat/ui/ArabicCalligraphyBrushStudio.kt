@@ -1,10 +1,10 @@
 package com.prokhat.ui
 
+import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,27 +16,39 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import io.github.artcraftandroid.procraft.canvas.penSamples
+import io.github.artcraftandroid.procraft.core.PadStroke
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
 
 const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
 
@@ -204,7 +216,7 @@ fun isBrushModifiedFromFactory(brush: ArabicCalligraphyBrushUi): Boolean {
  *   - Pane 3: Live Qalam Drawing Test Pad & full parameter customizer
  */
 @Composable
-fun ArabicCalligraphyBrushStudioScreen(
+internal fun ArabicCalligraphyBrushStudioScreen(
     sets: List<CalligraphyBrushSetUi>,
     activeBrushId: String?,
     onSetsChange: (List<CalligraphyBrushSetUi>) -> Unit,
@@ -217,6 +229,7 @@ fun ArabicCalligraphyBrushStudioScreen(
     activeSetId: String? = null,
     /** Another number goes to the active set and pen again, as after Undo. */
     visit: Int = 0,
+    padInk: PadInk? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedSetId by remember(visit) { mutableStateOf(activeSetId ?: sets.firstOrNull { s -> s.brushes.any { it.id == activeBrushId } }?.id ?: sets.firstOrNull()?.id ?: FACTORY_ARABIC_SET_ID) }
@@ -573,6 +586,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                 // holds its place while the settings under it are looked through and changed
                 LiveQalamTestPad(
                     brush = editingBrush,
+                    ink = padInk,
                     modifier = Modifier
                         .testTag("test pad")
                         .fillMaxWidth()
@@ -851,55 +865,121 @@ internal fun padHead(brush: ArabicCalligraphyBrushUi, most: Float): Pair<Offset,
     return Offset(cos(rad) * half, sin(rad) * half) to (half * 2f * brush.aspectRatio).coerceAtLeast(2f)
 }
 
-/** Interactive test pad letting the calligrapher feel qattah angle, streamline, and nib ratio immediately. */
+/**
+ * Draws the test pad with the canvas's own engine, white on clear: the pen, what is written, the pad's
+ * size, how much of its left is the head's, and how long the head is. None where it can't.
+ */
+internal typealias PadInk = suspend (ArabicCalligraphyBrushUi, List<PadStroke>, IntSize, Float, Float) -> ImageBitmap?
+
+private class PadPicture(val image: ImageBitmap, val pen: String, val strokes: List<PadStroke>)
+
+/** The share of the pad its pen's head keeps to itself, on the left. */
+private const val PAD_HEAD_SHARE = 0.3f
+
+/** The longest half of a head a pad of this size has room for. */
+private fun headMost(pad: IntSize) = minOf(pad.height * 0.36f, pad.width * PAD_HEAD_SHARE * 0.44f)
+
+/** A stroke's way as the pen's StreamLine smooths it, near enough while it is still being written. */
+private fun smoothed(stroke: PadStroke, streamline: Float): List<Offset> {
+    val follow = (1f - streamline * 0.72f).coerceIn(0.18f, 1f)
+    var last: Offset? = null
+    return stroke.samples.map { s ->
+        val raw = Offset(s.x, s.y)
+        (last?.let { it + (raw - it) * follow } ?: raw).also { last = it }
+    }
+}
+
+/**
+ * Interactive test pad: the pen's head, always there and in its place, and beside it room to write in. Until
+ * something is written, a sample stroke stands there. [ink] draws them as the canvas would, so that every
+ * setting shows; what is being written, and all of it without [ink], is drawn here, simpler.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
-    val strokes = remember(brush.id) { History<List<List<Offset>>>(emptyList()) }
-    var activeStroke by remember(brush.id) { mutableStateOf<List<Offset>>(emptyList()) }
-
+private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, ink: PadInk?, modifier: Modifier = Modifier) {
+    val strokes = remember(brush.id) { History<List<PadStroke>>(emptyList()) }
+    var active by remember(brush.id) { mutableStateOf<PadStroke?>(null) }
+    var pointer by remember(brush.id) { mutableIntStateOf(-1) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var picture by remember { mutableStateOf<PadPicture?>(null) }
+    val density = LocalDensity.current.density
     val current by rememberUpdatedState(brush)
+    val aside = size.width * PAD_HEAD_SHARE
 
-    Box(modifier = modifier) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    // Subtle writing baseline guide
-                    drawLine(
-                        color = Color(0xFF283044),
-                        start = Offset(24f, size.height * 0.62f),
-                        end = Offset(size.width - 24f, size.height * 0.62f),
-                        strokeWidth = 1.5f
-                    )
+    LaunchedEffect(ink, strokes) {
+        if (ink == null) return@LaunchedEffect
+        // the newest is drawn once the one before it is done, those between left out
+        snapshotFlow { Triple(current, strokes.now, size) }.conflate().collect { (pen, written, room) ->
+            if (room.width < 1 || room.height < 1) return@collect
+            val head = padHead(pen, headMost(room)).first.getDistance() * 2f
+            picture = ink(pen, written, room, room.width * PAD_HEAD_SHARE, head)?.let { PadPicture(it, pen.id, written) }
+        }
+    }
+
+    val steer = remember { RequestDisallowInterceptTouchEvent() }
+    Box(modifier = modifier
+        .onSizeChanged { size = it }
+        .drawBehind {
+            // Subtle writing baseline guide
+            drawLine(
+                color = Color(0xFF283044),
+                start = Offset(aside, this.size.height * 0.62f),
+                end = Offset(this.size.width - 24f, this.size.height * 0.62f),
+                strokeWidth = 1.5f
+            )
+        }
+    ) {
+        // (under the buttons, which keep their own taps)
+        Box(Modifier.fillMaxSize().pointerInteropFilter(steer) { e ->
+            // (the ink stays off the head's place: a stroke begun there is one once it comes out)
+            fun added(to: PadStroke?, i: Int): PadStroke? {
+                val least = aside + abs(padNib(brush, density).first.x)
+                val more = penSamples(e, i).let { all -> if (to == null) all.dropWhile { it.x < aside } else all }
+                    .map { it.copy(x = it.x.coerceAtLeast(least)) }
+                if (to == null && more.isEmpty()) return null
+                return PadStroke(e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS, to?.samples.orEmpty() + more)
+            }
+            val i = e.actionIndex
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    steer(true)
+                    pointer = e.getPointerId(i)
+                    active = added(null, i)
                 }
-                // the flow thins the ink as a whole: its pieces, laid over each other, came out solid
-                .graphicsLayer { alpha = brush.flow.coerceIn(0.25f, 1f) }
-                .pointerInput(brush.id) {
-                    detectDragGestures(
-                        onDragStart = { offset -> activeStroke = listOf(offset) },
-                        onDrag = { change, _ ->
-                            val raw = change.position
-                            val prev = activeStroke.lastOrNull() ?: raw
-                            // Mirror the brush's streamline smoothing in the test pad
-                            val alpha = (1f - current.streamline * 0.72f).coerceIn(0.18f, 1f)
-                            val smooth = Offset(
-                                prev.x + (raw.x - prev.x) * alpha,
-                                prev.y + (raw.y - prev.y) * alpha
-                            )
-                            activeStroke = activeStroke + smooth
-                        },
-                        onDragEnd = {
-                            if (activeStroke.isNotEmpty()) strokes.change(strokes.now + listOf(activeStroke))
-                            activeStroke = emptyList()
-                        },
-                        onDragCancel = { activeStroke = emptyList() }
-                    )
+                // the pen takes over from a hand that touched first
+                MotionEvent.ACTION_POINTER_DOWN -> if (e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS && active?.pen != true) {
+                    pointer = e.getPointerId(i)
+                    active = added(null, i)
                 }
-        ) {
+                MotionEvent.ACTION_MOVE -> e.findPointerIndex(pointer).takeIf { it >= 0 }?.let { active = added(active, it) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> if (e.getPointerId(i) == pointer) {
+                    added(active, i)?.let { strokes.change(strokes.now + it) }
+                    active = null
+                    pointer = -1
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    active = null
+                    pointer = -1
+                }
+            }
+            true
+        })
+        val shade = Color(0xFFF6EBD6)
+        val shown = picture
+        val blank = strokes.now.isEmpty() && active == null
+        if (shown != null) Canvas(Modifier.fillMaxSize()) {
+            // (a sample drawn before anything was written goes as soon as something is)
+            clipRect(right = if (shown.strokes.isEmpty() && !blank) aside else this.size.width) {
+                drawImage(shown.image, dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()),
+                    colorFilter = ColorFilter.tint(shade))
+            }
+        }
+        // the flow thins the ink as a whole: its pieces, laid over each other, came out solid
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = brush.flow.coerceIn(0.25f, 1f) }) {
             val (reach, strokeW) = padNib(brush, density)
-            val ink = Color(0xFFF6EBD6)
 
             fun renderStroke(pts: List<Offset>) {
+                pts.singleOrNull()?.let { drawLine(shade, it - reach, it + reach, strokeWidth = strokeW) }
                 for (i in 0 until pts.size - 1) {
                     val a = pts[i]
                     val b = pts[i + 1]
@@ -908,27 +988,28 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                     for (s in 0..subSteps) {
                         val f = s / subSteps.toFloat()
                         val p = Offset(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
-                        drawLine(ink, p - reach, p + reach, strokeWidth = strokeW)
+                        drawLine(shade, p - reach, p + reach, strokeWidth = strokeW)
                     }
                     // what the nib's edge passes over between them, or fine stripes show through
                     drawPath(Path().apply {
                         val (a1, a2) = (a - reach) to (a + reach)
                         val (b1, b2) = (b - reach) to (b + reach)
                         moveTo(a1.x, a1.y); lineTo(a2.x, a2.y); lineTo(b2.x, b2.y); lineTo(b1.x, b1.y); close()
-                    }, ink)
+                    }, shade)
                 }
             }
 
-            strokes.now.forEach(::renderStroke)
-            renderStroke(activeStroke)
-            // nothing written yet: the nib's head and a stroke of it, to follow the settings by
-            if (strokes.now.isEmpty() && activeStroke.isEmpty()) {
-                val head = Offset(size.width * 0.17f, size.height * 0.46f)
-                val (end, thick) = padHead(brush, minOf(size.height * 0.36f, size.width * 0.15f))
-                drawLine(ink, head - end, head + end, strokeWidth = thick)
-                renderStroke(List(41) { i ->
+            val inPicture = if (shown != null && shown.pen == brush.id) shown.strokes else emptyList()
+            strokes.now.filter { mine -> inPicture.none { it === mine } }.forEach { renderStroke(smoothed(it, brush.streamline)) }
+            active?.let { renderStroke(smoothed(it, brush.streamline)) }
+            if (shown == null) {
+                val head = Offset(aside / 2, this.size.height * 0.46f)
+                val (end, thick) = padHead(brush, headMost(size))
+                drawLine(shade, head - end, head + end, strokeWidth = thick)
+                if (blank) renderStroke(List(41) { i ->
                     val t = i / 40f
-                    Offset(size.width * (0.42f + 0.42f * t), size.height * (0.62f - 0.14f * sin(t * 2f * Math.PI.toFloat())))
+                    val room = this.size.width - aside
+                    Offset(aside + room * (0.1f + 0.8f * t), this.size.height * (0.56f - 0.13f * sin(t * 2f * Math.PI.toFloat())))
                 })
             }
         }
@@ -962,7 +1043,7 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
 }
 
 @Composable
-private fun BrushParamSlider(
+internal fun BrushParamSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,

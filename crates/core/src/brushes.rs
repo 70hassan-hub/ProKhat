@@ -215,7 +215,7 @@ static PREVIEWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Held by the brush studio's ask for its sample stroke while it waits for its turn and draws it
 /// (see [`CanvasSession::studio_preview`]).
-static STUDIO_PREVIEW_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static STUDIO_PREVIEW_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Whether a sample stroke the GPU couldn't draw has been said in the log.
 static PREVIEW_FAILURE_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1102,6 +1102,32 @@ impl CanvasSession {
         if let Some(at) = at {
             self.warm_after(at, on_disk.as_ref().map(|(dir, _)| dir.as_path()));
         }
+        let mut rgba =
+            self.on_preview_canvas(|gpu, canvas, doc| self.draw_preview(&brush, hooks.as_ref(), gpu, canvas, doc))?;
+        // kept, it shows as it will when taken again (a white stroke as its coverage): in memory,
+        // and on disk for the next run; kept before the next is drawn, so an ask for it that waited
+        // its turn finds it rather than drawing it again (the GPU can lay the same work a level
+        // apart here and there when other programs work it hard: one brush, two strokes)
+        if keep {
+            let (png, shown) = packed(cw, ch, rgba);
+            rgba = shown;
+            if let Some(png) = png {
+                if let Some((dir, disk)) = &on_disk {
+                    keep_on_disk_soon(dir, *disk, Arc::clone(&png));
+                }
+                self.shared.lock().drawn_previews.keep(key, png);
+            }
+        }
+        drop(_drawing);
+        Some(ThumbnailImage { width: w, height: h, rgba: preview::fit(&rgba, w, h) })
+    }
+
+    /// What `draw` makes on the canvas kept for the brushes' sample strokes (made now if there is
+    /// none), for whoever holds the turn to draw there; none if it couldn't be drawn whole.
+    fn on_preview_canvas(
+        &self,
+        draw: impl FnOnce(&procraft_gpu::Gpu, &mut Canvas, &mut Document) -> Option<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
         // what it needs taken under the lock; drawn without it, so painting goes on meanwhile
         let (gpu, kept) = {
             let mut st = self.shared.lock();
@@ -1127,7 +1153,7 @@ impl CanvasSession {
             let (mut canvas, mut doc) = match kept {
                 Some(kept) => kept,
                 None => {
-                    let mut doc = Document::new(cw, ch);
+                    let mut doc = Document::new(preview::CANVAS.0 as u32, preview::CANVAS.1 as u32);
                     doc.background_visible = false;
                     let mut canvas = Box::new(Canvas::new(&gpu, &doc).ok()?);
                     // drawn beside the window's frames: its work goes to the GPU a short piece at
@@ -1137,7 +1163,7 @@ impl CanvasSession {
                     (canvas, doc)
                 }
             };
-            let rgba = self.draw_preview(&brush, hooks.as_ref(), &gpu, &mut canvas, &mut doc);
+            let rgba = draw(&gpu, &mut canvas, &mut doc);
             let whole = !canvas.take_work_left_out();
             Some((rgba, whole, canvas, doc))
         });
@@ -1173,23 +1199,58 @@ impl CanvasSession {
         if !whole {
             return failed("part of it was left out");
         }
-        let mut rgba = rgba?;
-        // kept, it shows as it will when taken again (a white stroke as its coverage): in memory,
-        // and on disk for the next run; kept before the next is drawn, so an ask for it that waited
-        // its turn finds it rather than drawing it again (the GPU can lay the same work a level
-        // apart here and there when other programs work it hard: one brush, two strokes)
-        if keep {
-            let (png, shown) = packed(cw, ch, rgba);
-            rgba = shown;
-            if let Some(png) = png {
-                if let Some((dir, disk)) = &on_disk {
-                    keep_on_disk_soon(dir, *disk, Arc::clone(&png));
+        rgba
+    }
+
+    /// `strokes` of `brush` at `diameter` (canvas pixels), white on transparent, and its head on its
+    /// own `head` (where, and its diameter): the sample strokes' canvas, [`preview::CANVAS`] in size.
+    /// Drawn as the canvas draws them, by a pen or a finger each. Those written by hand say at how many
+    /// screen pixels to one of these (`written_at`), and are read by the pen's settings; a sample isn't.
+    pub(crate) fn pad_strokes(
+        &self,
+        brush: &procraft_engine::brush::Brush,
+        diameter: f32,
+        head: (Vec2, f32),
+        strokes: &[(Pointer, Vec<procraft_engine::input::Sample>)],
+        written_at: Option<f32>,
+    ) -> Option<Vec<u8>> {
+        let _pending = PreviewPending::new(&self.shared);
+        let hand = written_at.map(|scale| {
+            let st = self.shared.lock();
+            (st.input.clone(), scale / st.display_scale)
+        });
+        let _drawing = PREVIEWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.on_preview_canvas(|gpu, canvas, doc| {
+            let layer = doc.current();
+            canvas.wipe_layer(layer);
+            draw_pictures(brush);
+            let mut style = StrokeStyle::for_brush(brush, StrokeTool::Paint, [1.0; 3], 1.0, false);
+            canvas.use_sources(gpu, &mut style, brush);
+            let mut lay = |diameter: f32, pointer: Pointer, samples: &[procraft_engine::input::Sample], by_hand: bool| {
+                canvas.begin_stroke(layer, style);
+                let mut stroke = StrokeBuilder::new(brush.clone(), diameter, pointer);
+                if let Some((input, points)) = hand.as_ref().filter(|_| by_hand) {
+                    stroke = stroke.with_input(input.clone()).seen_at(*points);
                 }
-                self.shared.lock().drawn_previews.keep(key, png);
+                let added = stroke.add(samples);
+                canvas.add_stamps(&if stroke.take_turned() { stroke.placed_stamps() } else { added });
+                canvas.replace_stamps(&stroke.finish());
+                canvas.end_stroke();
+            };
+            let (at, across) = head;
+            // the head as the pen leaves it pressed down, upright, held as a right hand holds it
+            let down = procraft_engine::input::Sample::at(at, 1.0, 0.0);
+            lay(across, Pointer::Stylus, &[procraft_engine::input::Sample {
+                azimuth: std::f32::consts::FRAC_PI_2,
+                ..down
+            }], false);
+            for (pointer, samples) in strokes {
+                lay(diameter, *pointer, samples, true);
             }
-        }
-        drop(_drawing);
-        Some(ThumbnailImage { width: w, height: h, rgba: preview::fit(&rgba, w, h) })
+            canvas.render(gpu, doc, None);
+            canvas.forget_history();
+            canvas.read_composite(gpu).ok()
+        })
     }
 
     /// The pictures of the brushes after `at` in its set ([`AHEAD`] of them) whose strokes aren't

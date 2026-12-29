@@ -66,6 +66,25 @@ internal class StudioPenSwitch(
 
     fun apply(next: ArabicCalligraphyBrushUi): Boolean = applyMain(next, next.defaultSizePx)
 
+    /**
+     * The studio is left showing [next], which was [before] as it opened (none if it wasn't there):
+     * a pen changed there is the one written with from then on. One only looked at isn't taken. The pen in hand
+     * stays as wide as it was set beside the canvas, unless its size was what changed. Whether it is another now.
+     */
+    fun left(next: ArabicCalligraphyBrushUi, before: ArabicCalligraphyBrushUi?): Boolean {
+        brushChanged()
+        // (the pen in hand may have been changed and left without Apply before now)
+        val mine = inHand(next)
+        val from = if (mine) pen else before
+        if (from != null && next.settingsMatch(from)) return false
+        val sized = mine && next.defaultSizePx == pen.defaultSizePx
+        return applyMain(next, if (sized) nibOfPx ?: canvas.paintWidthPx() else next.defaultSizePx)
+    }
+
+    /** Whether the main pen written with, or stood in for by its harakat nib, is [other]'s earlier self. */
+    private fun inHand(other: ArabicCalligraphyBrushUi) = other.id == pen.id &&
+        if (harakat) replaced() == null else canvas.libraryBrush() == null
+
     fun useHarakat(widthPx: Float) {
         brushChanged()
         val main = nibOfPx ?: canvas.paintWidthPx()

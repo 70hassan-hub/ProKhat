@@ -6,6 +6,7 @@
 use procraft_engine::brush::{Brush, Pixels, Rendering, SIZE_CURVE, Source, Taper};
 use procraft_engine::curve::Curve;
 use procraft_engine::geom::Vec2;
+use procraft_engine::input::{Pointer, Sample};
 use procraft_engine::library::BrushSet;
 use procraft_engine::textures::grain;
 use procraft_engine::variant::fnv;
@@ -348,49 +349,101 @@ fn live_slot(st: &crate::State) -> Option<(usize, usize)> {
         .find_map(|(s,set)| (0..set.brushes.len()).find(|&i| live(s,i)).map(|i|(s,i)))
 }
 
+/// The brush a studio pen makes, and the width it writes.
+fn live_pen(json: &str) -> Option<(Brush, f32)> {
+    if json.len() > 4096 { return None; }
+    let p = serde_json::from_str::<StudioPen>(json).ok()?;
+    let cut = match p.id.as_str() {
+        "qalam_dry_bamboo" => Cut::Dry,
+        "qalam_thuluth" | "qalam_jali_thuluth" => Cut::Monumental,
+        "qalam_kufic_square" => Cut::Square,
+        "qalam_ruqah" | "qalam_tashkeel" => Cut::Swift,
+        "qalam_diwani" | "qalam_maghribi" => Cut::Flexible,
+        "qalam_nastaliq" => Cut::Fine,
+        _ => Cut::Reed,
+    };
+    let width = p.width.clamp(1., LIVE_MOST * FILL);
+    let pen = Pen {name: LIVE, cut, angle:p.angle_deg.clamp(-180.,180.),
+        thickness:p.aspect_ratio.clamp(0.035,1.), width,
+        pressure:p.pressure_size_amount.clamp(0.,1.), smooth:p.streamline.clamp(0.,1.), tail:0.};
+    let mut b = make(pen, cut.source());
+    b.max_size = LIVE_MOST;
+    b.spacing = (p.spacing_pct / 100.).clamp(0.005,0.12);
+    b.flow = p.flow.clamp(0.01,1.);
+    b.shape.follow_azimuth = p.azimuth > 0.;
+    b.extra.insert("prokhat_turn".into(), p.azimuth.clamp(0.,1.));
+    b.extra.insert("prokhat_live".into(),1.);
+    if let Some(main) = p.nib_of.filter(|w| w.is_finite() && *w > 0.) {
+        b.extra.insert("prokhat_nib_of".into(),(main / NIB_OF_MOST).min(1.));
+    }
+    b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
+    b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
+    b.set_setting("pressure_bleed", p.wet_edge.clamp(0.,1.));
+    if p.paper_grain > 0. {
+        b.grain.image = Some(grain::FIBRE);
+        b.grain.scale = 86.;
+    }
+    b.grain.depth = p.paper_grain.clamp(0.,1.);
+    let gamma = p.pressure_gamma.clamp(0.2,4.);
+    b.size_curve = Curve::new(&(0..=8).map(|i| {
+        let x=i as f32/8.; Vec2::new(x,x.powf(gamma))
+    }).collect::<Vec<_>>());
+    let value = slider(&b,width);
+    b.sliders = [Some([value,1.]);3];
+    Some((b, width))
+}
+
+/// A stroke written in the studio's test pad, in the pad's pixels.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PadStroke {
+    /// By a pen, whose pressure and lean count; else a finger.
+    pub pen: bool,
+    pub samples: Vec<crate::PenSample>,
+}
+
+/// The stroke an empty pad shows, across `from` to `to`: pressed lightly, then hard, then lightly
+/// while the pen leans over and turns, quick in its middle, by a hand that shakes a little. So each
+/// of the pen's settings shows.
+fn pad_sample(from: Vec2, to: Vec2, swing: f32) -> Vec<Sample> {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    const STEPS: u8 = 72;
+    (0..=STEPS).map(|i| {
+        let at = f32::from(i) / f32::from(STEPS);
+        // slow at both ends
+        let t = at - 0.8 * (TAU * at).sin() / TAU;
+        let lean = ((t - 0.55) / 0.45).clamp(0., 1.);
+        Sample {
+            pos: Vec2::new(from.x + (to.x - from.x) * t,
+                from.y + (to.y - from.y) * t - swing * ((t * TAU).sin() + 0.09 * (f32::from(i) * 1.9).sin())),
+            pressure: 0.12 + 0.88 * (PI * t).sin().max(0.),
+            tilt: lean * 1.05,
+            azimuth: FRAC_PI_2 - 0.9 * lean,
+            roll: 0.,
+            time_ms: f64::from(i) * 3.,
+        }
+    }).collect()
+}
+
+/// A hairline about `middle`, `reach` each way along the edge of a nib held at `degrees`, the pen
+/// leaning: what its thinness and its tilt set.
+fn pad_hairline(middle: Vec2, reach: f32, degrees: f32) -> Vec<Sample> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let along = Vec2::new(cos * reach, sin * reach);
+    (0..=16u8).map(|i| {
+        let t = f32::from(i) / 8. - 1.;
+        Sample {
+            tilt: 1.05, azimuth: std::f32::consts::FRAC_PI_2,
+            ..Sample::at(middle + along * t, 0.8, f64::from(i) * 8.)
+        }
+    }).collect()
+}
+
 #[uniffi::export]
 impl CanvasSession {
     /// Work on a dedicated slot. Never edit the selected library brush or a stock pen.
     pub fn prokhat_apply_pen(&self, json: String) -> bool {
-        if json.len() > 4096 { return false; }
-        let Ok(p) = serde_json::from_str::<StudioPen>(&json) else { return false };
-        let cut = match p.id.as_str() {
-            "qalam_dry_bamboo" => Cut::Dry,
-            "qalam_thuluth" | "qalam_jali_thuluth" => Cut::Monumental,
-            "qalam_kufic_square" => Cut::Square,
-            "qalam_ruqah" | "qalam_tashkeel" => Cut::Swift,
-            "qalam_diwani" | "qalam_maghribi" => Cut::Flexible,
-            "qalam_nastaliq" => Cut::Fine,
-            _ => Cut::Reed,
-        };
-        let width = p.width.clamp(1., LIVE_MOST * FILL);
-        let pen = Pen {name: LIVE, cut, angle:p.angle_deg.clamp(-180.,180.),
-            thickness:p.aspect_ratio.clamp(0.035,1.), width,
-            pressure:p.pressure_size_amount.clamp(0.,1.), smooth:p.streamline.clamp(0.,1.), tail:0.};
-        let mut b = make(pen, cut.source());
-        b.max_size = LIVE_MOST;
-        b.spacing = (p.spacing_pct / 100.).clamp(0.005,0.12);
-        b.flow = p.flow.clamp(0.01,1.);
-        b.shape.follow_azimuth = p.azimuth > 0.;
-        b.extra.insert("prokhat_turn".into(), p.azimuth.clamp(0.,1.));
-        b.extra.insert("prokhat_live".into(),1.);
-        if let Some(main) = p.nib_of.filter(|w| w.is_finite() && *w > 0.) {
-            b.extra.insert("prokhat_nib_of".into(),(main / NIB_OF_MOST).min(1.));
-        }
-        b.set_setting("speed_opacity", p.velocity_ink_depletion.clamp(0.,1.));
-        b.set_setting("tilt_roundness", p.tilt_hairline_sensitivity.clamp(0.,1.));
-        b.set_setting("pressure_bleed", p.wet_edge.clamp(0.,1.));
-        if p.paper_grain > 0. {
-            b.grain.image = Some(grain::FIBRE);
-            b.grain.scale = 86.;
-        }
-        b.grain.depth = p.paper_grain.clamp(0.,1.);
-        let gamma = p.pressure_gamma.clamp(0.2,4.);
-        b.size_curve = Curve::new(&(0..=8).map(|i| {
-            let x=i as f32/8.; Vec2::new(x,x.powf(gamma))
-        }).collect::<Vec<_>>());
-        let value = slider(&b,width);
-        b.sliders = [Some([value,1.]);3];
+        let Some((b, width)) = live_pen(&json) else { return false };
+        let value = slider(&b, width);
         self.set_tool(crate::ToolKind::Paint);
         let existing = live_slot(&self.shared.lock()).map(|(s,i)|(s as u32,i as u32));
         let (s,i) = existing.unwrap_or_else(|| {
@@ -407,6 +460,51 @@ impl CanvasSession {
         self.set_brush_size(value);
         self.set_brush_opacity(1.);
         true
+    }
+
+    /// The studio's test pad, `width` x `height`, drawn by the pen `json` gives as the canvas would
+    /// draw it (white on transparent, `width` in it being the pad's pixels): its head, `head`
+    /// across, in the left `aside` pixels, and beside it `strokes`, or a sample of the pen if there
+    /// are none. Only the newest ask is drawn: one overtaken as it waits its turn gives none.
+    pub fn prokhat_pad(
+        &self, json: String, strokes: Vec<PadStroke>, width: u32, height: u32, aside: f32, head: f32,
+    ) -> Option<crate::layers::ThumbnailImage> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (brush, nib) = live_pen(&json)?;
+        let degrees = serde_json::from_str::<StudioPen>(&json).ok()?.angle_deg.clamp(-180., 180.);
+        let (w, h) = (width.clamp(16, 2048), height.clamp(16, 1024));
+        let ask = self.shared.studio_previews.fetch_add(1, SeqCst).wrapping_add(1);
+        let _turn = crate::brushes::STUDIO_PREVIEW_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shared.studio_previews.load(SeqCst) != ask { return None; }
+        // the pad as big as fits in the middle of the canvas the samples are drawn on
+        let (cw, ch) = procraft_engine::preview::CANVAS;
+        let k = (cw / w as f32).min(ch / h as f32);
+        let corner = Vec2::new((cw - w as f32 * k) / 2., (ch - h as f32 * k) / 2.);
+        let at = |x: f32, y: f32| Vec2::new(corner.x + x * k, corner.y + y * k);
+        let (wide, tall, aside) = (w as f32, h as f32, aside.clamp(0., w as f32));
+        let laid: Vec<(Pointer, Vec<Sample>)> = if strokes.is_empty() {
+            let room = wide - aside;
+            let line = [0.1, 0.9].map(|x| at(aside + room * x, tall * 0.56));
+            let hairline = pad_hairline(at(aside + room * 0.7, tall * 0.36), tall * 0.13 * k, degrees);
+            vec![(Pointer::Stylus, pad_sample(line[0], line[1], tall * 0.13 * k)), (Pointer::Stylus, hairline)]
+        } else {
+            strokes.iter().filter(|s| !s.samples.is_empty()).map(|s| {
+                let samples = s.samples.iter().map(|p| p.sane()).map(|p| Sample {
+                    pos: at(p.x, p.y), pressure: p.pressure, tilt: p.tilt, azimuth: p.orientation, roll: p.roll,
+                    time_ms: p.time_ms,
+                }).filter(|p| p.pos.is_finite() && p.time_ms.is_finite()).collect();
+                (if s.pen { Pointer::Stylus } else { Pointer::Finger }, samples)
+            }).collect()
+        };
+        let head = (at(aside / 2., tall * 0.46), head.clamp(1., tall) / FILL * k);
+        let rgba = self.pad_strokes(&brush, (nib / FILL * k).max(0.5), head, &laid, (!strokes.is_empty()).then_some(1. / k))?;
+        // that part of the canvas, at the pad's size
+        let (cw, ch) = (cw as usize, ch as usize);
+        let (x0, y0) = (corner.x.round() as usize, corner.y.round() as usize);
+        let (pw, ph) = ((cw - 2 * x0).max(1), (ch - 2 * y0).max(1));
+        let part: Vec<u8> = (y0..y0 + ph).flat_map(|y| rgba[(y * cw + x0) * 4..(y * cw + x0 + pw) * 4].iter().copied()).collect();
+        let rgba = procraft_engine::preview::fit_image(&part, (pw as u32, ph as u32), w, h);
+        Some(crate::layers::ThumbnailImage { width: w, height: h, rgba })
     }
 
     /// The width the paint tool's brush draws, whichever tool is in hand.
@@ -535,4 +633,58 @@ fn a_studio_pen_s_angle_turns_its_cut_clockwise() {
     }
     let turned = (0.5 * (2. * xy).atan2(xx - yy)).to_degrees();
     assert!((turned - 40.).abs() < 3., "{turned}");
+}
+
+/// The studio's test pad follows every one of the pen's settings, its head and its sample both held
+/// where they are.
+#[test]
+fn every_setting_shows_in_the_test_pad() {
+    let Some(s) = crate::tests::session(128, 128) else { return };
+    let base = [("width", 24.), ("angleDeg", 60.), ("aspectRatio", 0.14), ("spacingPct", 1.4), ("streamline", 0.3),
+        ("azimuth", 0.), ("pressureSizeAmount", 0.2), ("pressureGamma", 1.), ("tiltHairlineSensitivity", 0.2),
+        ("velocityInkDepletion", 0.05), ("flow", 0.95), ("wetEdge", 0.05), ("paperGrain", 0.05)];
+    let json = |key: &str, value: f64| {
+        let mut pen = serde_json::json!({"id": "qalam_naskh"});
+        for (k, v) in base { pen[k] = serde_json::json!(if k == key { value } else { v }); }
+        pen.to_string()
+    };
+    let (w, h, aside) = (600u32, 300u32, 180.);
+    let pad = |json: String, strokes: Vec<PadStroke>, head: f32| s.prokhat_pad(json, strokes, w, h, aside, head).unwrap().rgba;
+    // how much of the ink (each pixel's, 0 to 1) between columns `a` and `b` is another
+    let ink = |p: &[u8], a: u32, b: u32| (0..h).flat_map(|y| (a..b).map(move |x| ((y * w + x) * 4 + 3) as usize))
+        .map(|i| f32::from(p[i]) / 255.).collect::<Vec<_>>();
+    let apart = |p: &[u8], q: &[u8], a, b| {
+        let (p, q) = (ink(p, a, b), ink(q, a, b));
+        p.iter().zip(&q).map(|(p, q)| (p - q).abs()).sum::<f32>() / p.iter().sum::<f32>().max(1.)
+    };
+    let was = pad(json("", 0.), vec![], 110.);
+    if let Ok(dir) = std::env::var("PROKHAT_PAD_OUT") {
+        std::fs::write(format!("{dir}/base.png"), crate::project::rgba_png(w, h, &was)).unwrap();
+    }
+    assert!(ink(&was, 0, 170).iter().sum::<f32>() > 500. && ink(&was, 200, w).iter().sum::<f32>() > 500.);
+    let mut shown = vec![];
+    for (key, value) in [("width", 60.), ("angleDeg", 20.), ("aspectRatio", 0.4), ("spacingPct", 8.), ("streamline", 0.),
+        ("azimuth", 1.), ("pressureSizeAmount", 0.75), ("tiltHairlineSensitivity", 1.),
+        ("velocityInkDepletion", 0.75), ("flow", 0.4), ("wetEdge", 0.6), ("paperGrain", 0.75)] {
+        let now = pad(json(key, value), vec![], 110.);
+        if let Ok(dir) = std::env::var("PROKHAT_PAD_OUT") {
+            std::fs::write(format!("{dir}/{key}.png"), crate::project::rgba_png(w, h, &now)).unwrap();
+        }
+        // (the marks of a reed overlap at any spacing it can have, so that shows least; a lean only thins the hairline)
+        shown.push((key, apart(&was, &now, 190, w), if matches!(key, "spacingPct" | "tiltHairlineSensitivity") { 0.005 } else { 0.02 }));
+    }
+    println!("{shown:?}");
+    assert!(shown.iter().all(|(_, moved, least)| moved > least), "{shown:?}");
+    // the head turns and thickens with the pen, and stays once something is written
+    assert!(apart(&was, &pad(json("angleDeg", 20.), vec![], 110.), 0, 170) > 0.3);
+    let at = |x: f32, y: f32, ms: f64| crate::PenSample { x, y, pressure: 0.6, tilt: 0., orientation: 1.57, time_ms: ms, roll: 0. };
+    let mine = PadStroke { pen: true, samples: (0..20u8).map(|i| at(250. + f32::from(i) * 10., 80., f64::from(i) * 8.)).collect() };
+    let written = pad(json("", 0.), vec![mine.clone()], 110.);
+    assert!(apart(&was, &written, 0, 170) < 0.01, "the head stays");
+    let low: f32 = (150..h).flat_map(|y| (200..w).map(move |x| ((y * w + x) * 4 + 3) as usize)).map(|i| f32::from(written[i])).sum();
+    assert_eq!(low, 0., "the sample gives way to what is written");
+    assert!(ink(&written, 240, 460).iter().sum::<f32>() > 300.);
+    // a stroke with nothing in it, or a pen that can't be read, breaks nothing
+    pad(json("", 0.), vec![PadStroke { pen: false, samples: vec![] }, mine], 110.);
+    assert!(s.prokhat_pad("{}".into(), vec![], w, h, aside, 110.).is_none());
 }
