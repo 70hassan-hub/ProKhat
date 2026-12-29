@@ -2,6 +2,7 @@ package com.prokhat.ui
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,16 +11,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -29,14 +35,21 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.LayoutBar
 import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.prokhatGridSvg
-import io.github.artcraftandroid.procraft.core.prokhatMarkSvg
+import io.github.artcraftandroid.procraft.launchOrTell
+import io.github.artcraftandroid.procraft.ui.Pc
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import com.prokhat.store.ProKhatPrefsStore
+import com.prokhat.store.StudioGuides
+import com.prokhat.store.studioWrites
+import java.io.File
 import kotlin.math.roundToInt
 
 enum class ProKhatDrawerTab { NONE, BRUSHES, GRIDS, HARAKAT, MPENCIL }
@@ -78,6 +91,14 @@ private fun DocumentViewport(vm: CanvasViewModel, width: Int, height: Int, conte
     }
 }
 
+/** Whether the size and opacity sliders stand against that side now, where Edit layout may have moved them. */
+private fun CanvasViewModel.sideBarStands(onLeft: Boolean): Boolean {
+    if (!showSideBar || barCollapsed(LayoutBar.SIDE_BAR) != null) return false
+    if (barMoved(LayoutBar.SIDE_BAR) == null) return rightHanded != onLeft
+    val sides = barTouching(LayoutBar.SIDE_BAR) ?: return false
+    return if (onLeft) sides.left else sides.right
+}
+
 private fun Context.readPack(uri: Uri): String {
     return requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
         val block = CharArray(8192)
@@ -100,22 +121,59 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var building by remember(session) { mutableStateOf(false) }
+    // the mark Shape Builder opens with, if it was opened from one
+    var shapeStart by remember(session) { mutableStateOf<List<List<Vertex>>?>(null) }
     var askSheet by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<String?>(null) }
+    // the file with what is to be saved while the system's picker is open, which may outlast this screen
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
     fun notice(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     fun write(uri: Uri?) {
-        val raw = pending ?: return
+        val waiting = pending?.let(::File)
         pending = null
-        if (uri == null) return
+        if (uri == null) {
+            waiting?.delete()
+            return
+        }
         scope.launch {
+            if (waiting?.isFile != true) {
+                notice("Nothing was saved, export again · لم يُحفظ شيء، أعد التصدير")
+                // the empty file the picker has just made
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val made = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+                        if (made == 0L) DocumentsContract.deleteDocument(context.contentResolver, uri)
+                    }
+                }
+                return@launch
+            }
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
-                        it.write(raw.toByteArray())
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                        waiting.inputStream().use { it.copyTo(out) }
                     }
-                }.isSuccess
+                }.isSuccess.also { waiting.delete() }
             }
             notice(if (ok) "Saved · تم الحفظ" else "Save failed · تعذّر الحفظ")
+        }
+    }
+    fun saveAs(name: String, picker: ActivityResultLauncher<String>, text: String) {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    // (what is left in this folder is cleared at a later start)
+                    val folder = File(context.cacheDir, "exports").apply { mkdirs() }
+                    File.createTempFile("prokhat", null, folder).apply { writeText(text) }
+                }.getOrNull()
+            }
+            if (file == null) {
+                notice("Save failed · تعذّر الحفظ")
+                return@launch
+            }
+            pending = file.path
+            if (!picker.launchOrTell(name, context)) {
+                pending = null
+                file.delete()
+            }
         }
     }
     var activeDrawer by remember { mutableStateOf(ProKhatDrawerTab.NONE) }
@@ -128,7 +186,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
     }
     val svg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml"), ::write)
     val pack = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::write)
-    var brushSets by remember { mutableStateOf(prefsStore.loadBrushSets()) }
+    val firstSets = remember { prefsStore.loadBrushSets() }
+    var held by remember { mutableStateOf<Any?>(null) }
     val canvas = remember(vm, session) {
         object : StudioCanvas {
             override fun paintWidthPx() = session.prokhatWidth()
@@ -157,7 +216,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         }
     }
     val pens = remember(canvas) {
-        StudioPenSwitch(canvas, prefsStore, brushSets.firstOrNull()?.brushes?.firstOrNull()
+        StudioPenSwitch(canvas, prefsStore, firstSets.firstOrNull()?.brushes?.firstOrNull()
             ?: factoryDefaultArabicBrushes().first())
     }
     // (a tool held down takes another's brush, and another library's may be as this one's: the brush
@@ -166,27 +225,83 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
 
     var dockOnLeft by remember { mutableStateOf(prefsStore.loadDockOnLeft()) }
     var customGridPresets by remember { mutableStateOf(prefsStore.loadCustomGridPresets()) }
-    var gridLayers by remember { mutableStateOf<List<StackOverlayLayer>>(emptyList()) }
+    fun persistGridPresets(updated: List<StackPresetEntry>) {
+        customGridPresets = updated
+        studioWrites.launch {
+            if (runCatching { prefsStore.saveCustomGridPresets(updated) }.isFailure) {
+                withContext(Dispatchers.Main) { notice("Save failed · تعذّر الحفظ") }
+            }
+        }
+    }
+    val grids = remember { History(emptyList<StackOverlayLayer>()) }
+    val gridLayers = grids.now
+    // the slider being dragged in the grids' panel
+    var heldGrid by remember { mutableStateOf<Any?>(null) }
     var selectedGridId by remember { mutableStateOf<String?>(null) }
     var harakatGhosts by remember { mutableStateOf<List<PlacedHarakatGhost>>(emptyList()) }
     var selectedGhostId by remember { mutableStateOf<String?>(null) }
+    // counts the taps on guides: one on the guide already selected shows its mark again
+    var guideTaps by rememberSaveable { mutableStateOf(0) }
+    var addingMark by remember { mutableStateOf(false) }
+    // the layer of the mark last added, and the guide it took the place of
+    var usedGuide by remember { mutableStateOf<Pair<ULong, PlacedHarakatGhost>?>(null) }
+    // the panel is away while a mark is transformed: it comes back as it was
+    val drawers = rememberSaveableStateHolder()
 
 
-    var editing by remember {
-        mutableStateOf(brushSets.flatMap { it.brushes }.firstOrNull { it.id == pens.pen.id } ?: pens.pen)
-    }
+    val brushes = remember { History(StudioBrushes.at(firstSets, pens.pen.id)) }
+    var visit by remember { mutableStateOf(0) }
     val (canvasWidthPx, canvasHeightPx) = if (gridLayers.isEmpty() && harakatGhosts.isEmpty()) 0 to 0 else vm.canvasPixels
     val paintWidthPx = remember(vm.size, vm.currentBrush, vm.tool) { session.prokhatWidth() }
     val activeMainBrushSizePx = pens.nibOfPx ?: paintWidthPx
     val harakatSizePx = (activeMainBrushSizePx * 0.38f).coerceAtLeast(3f)
     val papers = remember { builtInAharPaperPresets() }
     var activePaper by remember { mutableStateOf<AharPaperPreset?>(null) }
+    val folder = remember { vm.artworkFolder() }
+    // as the artwork's folder has them, once read
+    var keptGuides by remember { mutableStateOf<StudioGuides?>(null) }
+    fun laid() = StudioGuides(grids.now, selectedGridId, harakatGhosts, selectedGhostId, activePaper?.id)
+    fun keepGuides() {
+        val before = keptGuides
+        val now = laid()
+        if (folder == null || before == null || now == before) return
+        keptGuides = now
+        studioWrites.launch {
+            if (runCatching { prefsStore.saveGuides(folder, now) }.isFailure) withContext(Dispatchers.Main) {
+                // tried again with the next change
+                if (keptGuides === now) keptGuides = before
+                notice("Guides not saved · تعذّر حفظ الأدلة")
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val read = folder?.let { at ->
+            studioWrites.async { prefsStore.loadGuides(at) { harakatCatalog(context.assets) } }.await()
+        } ?: StudioGuides()
+        // over them, whatever was laid while they were read
+        grids.amend(read.layers + grids.now)
+        harakatGhosts = read.ghosts + harakatGhosts
+        selectedGridId = selectedGridId ?: read.layer
+        selectedGhostId = selectedGhostId ?: read.ghost
+        activePaper = activePaper ?: papers.firstOrNull { it.id == read.paper }
+        keptGuides = read
+    }
+    LaunchedEffect(laid()) {
+        delay(800)
+        keepGuides()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepGuides() }
+    DisposableEffect(Unit) { onDispose { keepGuides() } }
     val none = ProKhatDrawerTab.NONE
     val drawerAlignment = if (dockOnLeft) Alignment.CenterStart else Alignment.CenterEnd
-    val drawerHorizontalPadding = PaddingValues(horizontal = 16.dp, vertical = 86.dp)
+    // Animation Assist's timeline is 96 tall and 25 up from the bottom: the buttons and the dock go over it
+    val overTimeline = if (vm.animation != null) 121.dp else 0.dp
+    val besideBar = if (vm.sideBarStands(onLeft = dockOnLeft)) Pc.sideBarShown + 6.dp else 16.dp
+    val drawerPadding = PaddingValues(start = if (dockOnLeft) besideBar else 16.dp, top = 86.dp,
+        end = if (dockOnLeft) 16.dp else besideBar, bottom = 86.dp + overTimeline)
     var saving by remember { mutableStateOf<Job?>(null) }
-    fun persistAndSetBrushes(updated: List<CalligraphyBrushSetUi>) {
-        brushSets = updated
+    fun persistBrushes() {
+        val updated = brushes.now.sets
         saving?.cancel()
         saving = scope.launch {
             delay(240)
@@ -197,13 +312,18 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             }
         }
     }
+    fun persistAndSetBrushes(updated: List<CalligraphyBrushSetUi>) {
+        brushes.change(brushes.now.copy(sets = updated), held)
+        persistBrushes()
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val set = withContext(Dispatchers.IO) {
                 runCatching { prefsStore.importBrushSetFromJson(context.readPack(uri)) }.getOrNull()
             }
             if (set == null) notice("Invalid ProKhat brush set") else {
-                persistAndSetBrushes(brushSets + set)
+                held = null
+                persistAndSetBrushes(brushes.now.sets + set)
                 notice(set.nameEn)
             }
         }
@@ -225,9 +345,52 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         scope.launch {
             val text = withContext(Dispatchers.Default) { runCatching { generate() }.getOrNull() }
             if (text == null) notice("Check visible guides · تحقق من الأدلة") else {
-                pending = text
-                svg.launch(name + ".svg")
+                saveAs(name + ".svg", svg, text)
             }
+        }
+    }
+    val clearMark = with(LocalDensity.current) { CLEAR_MARK_DP.dp.toPx() }
+    fun clearPx(): Float {
+        val (w, h) = vm.canvasSize()
+        val middle = vm.windowSize / 2f
+        return clearMarkPx(vm.windowToCanvas(middle), vm.windowToCanvas(middle + Offset(clearMark, 0f)), w, h)
+    }
+    fun placeOf(mark: Haraka, guide: PlacedHarakatGhost?): MarkPlace {
+        val (w, h) = vm.canvasSize()
+        return mark.place(guide, vm.windowToCanvas(vm.windowSize / 2f), activeMainBrushSizePx, w, h, clearPx())
+    }
+    fun addToCanvas(mark: Haraka) {
+        if (addingMark) return
+        addingMark = true
+        val guide = harakatGhosts.guideFor(mark, selectedGhostId)
+        val place = placeOf(mark, guide)
+        val rgb = vm.colorRgb()
+        // on a model the mark goes to the middle of the window, its guide's place unused
+        val flat = !vm.modelOpen || vm.modelFlat
+        scope.launch {
+            try {
+                val picture = withContext(Dispatchers.Default) { runCatching { mark.picture(rgb, place) }.getOrNull() }
+                if (vm.session !== session) return@launch
+                if (picture == null) notice("Couldn't add the mark · تعذّرت إضافة الحركة")
+                else if (vm.insertShape(picture.image, picture.x, picture.y, if (ar) mark.nameAr else mark.nameEn) && guide != null && flat) {
+                    // the mark is where its guide was
+                    usedGuide = vm.layers.firstOrNull { it.current }?.let { it.id to guide }
+                    harakatGhosts = harakatGhosts.filterNot { it.instanceId == guide.instanceId }
+                    if (selectedGhostId == guide.instanceId) selectedGhostId = null
+                }
+            } finally {
+                addingMark = false
+            }
+        }
+    }
+    // the mark's adding undone, its guide is back where it was
+    LaunchedEffect(vm.layers) {
+        val (layer, guide) = usedGuide ?: return@LaunchedEffect
+        if (vm.layers.any { it.id == layer }) return@LaunchedEffect
+        usedGuide = null
+        if (vm.canRedo && harakatGhosts.none { it.instanceId == guide.instanceId }) {
+            harakatGhosts = harakatGhosts + guide
+            selectedGhostId = guide.instanceId
         }
     }
     fun export(sheet: Boolean) {
@@ -243,7 +406,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         dismissButton = { TextButton(onClick = { export(true) }) { Text("Spec sheet · المواصفات") } })
     if (building && available) {
         key(session) {
-            ShapeEditor(vm, session, guides.filter { it.visible }, customGridPresets) { building = false }
+            ShapeEditor(vm, session, guides.filter { it.visible }, customGridPresets,
+                close = { building = false; shapeStart = null }, start = shapeStart)
         }
     }
     BackHandler(enabled = available && expanded && !building) {
@@ -261,15 +425,22 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             DocumentViewport(vm, canvasWidthPx, canvasHeightPx) {
                 MultiGridCanvasOverlay(guides,
                     selectedGridId.takeIf { available && activeDrawer == ProKhatDrawerTab.GRIDS },
-                    { item -> gridLayers = gridLayers.map { if (it.id == item.id) item else it } })
+                    // (a hidden background shows what is round the canvas)
+                    if (vm.background.visible) Color(vm.backgroundRgb() or 0xff000000.toInt()) else Pc.Surround,
+                    { item -> grids.change(grids.now.map { if (it.id == item.id) item else it }, item.id) },
+                    { grids.settle() })
+                val placing = available && activeDrawer == ProKhatDrawerTab.HARAKAT
+                val finger = with(LocalDensity.current) { 16.dp.toPx() }
                 HarakatCanvasGhostOverlay(harakatGhosts,
-                    selectedGhostId.takeIf { available && activeDrawer == ProKhatDrawerTab.HARAKAT },
-                    { item -> harakatGhosts = harakatGhosts.map { if (it.instanceId == item.instanceId) item else it } })
+                    selectedGhostId.takeIf { placing },
+                    { item -> harakatGhosts = harakatGhosts.map { if (it.instanceId == item.instanceId) item else it } },
+                    onSelectGhost = if (placing) ({ selectedGhostId = it; guideTaps++ }) else null,
+                    tapReach = { finger / kotlin.math.hypot(vm.viewMatrix[0], vm.viewMatrix[1]) })
             }
         }
         if (!available) return@Box
         if (!expanded) {
-            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp + overTimeline),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 onClick = { expanded = true }, colors = ButtonDefaults.buttonColors(
@@ -286,7 +457,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(bottom = 8.dp),
+                .navigationBarsPadding().padding(bottom = 8.dp + overTimeline),
             shape = RoundedCornerShape(28.dp),
             color = Color(0xEE191D35),
             tonalElevation = 10.dp
@@ -306,8 +477,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                     )
                 ) {
                     Text(
-                        text = if (pens.harakat) "$labelHarakatMode ${paintWidthPx.roundToInt()}px"
-                        else "${pens.pen.nameAr} ${activeMainBrushSizePx.roundToInt()}px",
+                        text = if (pens.harakat) penLabel(labelHarakatMode, paintWidthPx)
+                        else penLabel(pens.pen.nameAr, activeMainBrushSizePx),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -318,7 +489,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                 StudioPillTab("$labelGrids (${gridLayers.count { it.visible }})", activeDrawer == ProKhatDrawerTab.GRIDS) {
                     activeDrawer = if (activeDrawer == ProKhatDrawerTab.GRIDS) ProKhatDrawerTab.NONE else ProKhatDrawerTab.GRIDS
                 }
-                StudioPillTab("Shape Builder", building) { building = true }
+                StudioPillTab("Shape Builder", building) { shapeStart = null; building = true }
                 StudioPillTab(labelHarakat, activeDrawer == ProKhatDrawerTab.HARAKAT) {
                     activeDrawer = if (activeDrawer == ProKhatDrawerTab.HARAKAT) ProKhatDrawerTab.NONE else ProKhatDrawerTab.HARAKAT
                 }
@@ -344,7 +515,7 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                 // Quick Ahar Paper Swatches
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     papers.forEach { paper ->
-                        val selected = paper.id == activePaper?.id
+                        val selected = vm.background.visible && vm.backgroundRgb() == (paper.color.toArgb() and 0xffffff)
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
@@ -369,47 +540,48 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         when (activeDrawer) {
             ProKhatDrawerTab.NONE -> Unit
             ProKhatDrawerTab.BRUSHES -> Surface(Modifier.align(Alignment.Center)
-                .padding(vertical = 86.dp).fillMaxWidth(0.94f).fillMaxHeight(),
+                // clear of the size and opacity sliders, whichever side they are on
+                .padding(vertical = 86.dp, horizontal = Pc.sideBarShown + 6.dp).padding(bottom = overTimeline).fillMaxSize(),
                 color = Color(0xFF14161B), shape = RoundedCornerShape(18.dp)) {
                 Column {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(editing.nameAr, Modifier.weight(1f), color = Color.White)
-                        TextButton(onClick = { nativeBrushes.launch(arrayOf("*/*")) }) { Text("Import .brushset → Library") }
-                        TextButton(onClick = { activeDrawer = none }) { Text("Close · إغلاق") }
-                        // An emptied set has no pen on show to apply.
-                        Button(enabled = brushSets.any { set -> set.brushes.any { it.id == editing.id } }, onClick = {
-                            if (pens.apply(editing)) activeDrawer = none
-                        }) { Text("Apply · تطبيق") }
-                    }
-                    ArabicCalligraphyBrushStudioScreen(brushSets, editing.id, ::persistAndSetBrushes,
-                        { editing = it },
-                        { set ->
-                            pending = prefsStore.exportBrushSetToJson(set)
-                            pack.launch("ProKhat-brushes.json")
-                        },
-                        { open.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) })
+                    val pen = brushes.now.shown
+                    BrushStudioBar(pen?.nameAr.orEmpty(), brushes.canUndo, brushes.canRedo, canApply = pen != null,
+                        onBack = { activeDrawer = none },
+                        onUndo = { brushes.undo(); visit++; persistBrushes() },
+                        onRedo = { brushes.redo(); visit++; persistBrushes() },
+                        onImport = { nativeBrushes.launchOrTell(arrayOf("*/*"), context) },
+                        onApply = { if (pen != null && pens.apply(pen)) activeDrawer = none })
+                    ArabicCalligraphyBrushStudioScreen(brushes.now.sets, brushes.now.pen, ::persistAndSetBrushes,
+                        { set, shown -> brushes.amend(brushes.now.copy(set = set, pen = shown)) },
+                        { set -> saveAs("ProKhat-brushes.json", pack, prefsStore.exportBrushSetToJson(set)) },
+                        { open.launchOrTell(arrayOf("application/json", "application/octet-stream", "text/plain"), context) },
+                        onHold = { held = it; if (it == null) brushes.settle() },
+                        activeSetId = brushes.now.set, visit = visit)
                 }
             }
             ProKhatDrawerTab.GRIDS -> {
                 Box(
                     modifier = Modifier
                         .align(drawerAlignment)
-                        .padding(drawerHorizontalPadding)
+                        .padding(drawerPadding)
                 ) {
                     GridOverlayStackPanel(
                         layers = guides,
                         selectedLayerId = selectedGridId,
                         customPresets = customGridPresets,
-                        onLayersChange = { gridLayers = it.take(64) },
+                        onLayersChange = { grids.change(it.take(64), heldGrid) },
                         onSelectLayer = { selectedGridId = it },
                         onSavePreset = { name, stack ->
-                            val updated = customGridPresets.filterNot { it.name == name } + StackPresetEntry(name, stack)
-                            customGridPresets = updated
-                            scope.launch(Dispatchers.IO) { runCatching { prefsStore.saveCustomGridPresets(updated) } }
+                            persistGridPresets(customGridPresets.filterNot { it.name == name } + StackPresetEntry(name, stack))
                         },
+                        onDeletePreset = { persistGridPresets(customGridPresets - it) },
                         onExportStackSvg = { askSheet = true },
-                        onBuildShapes = { building = true }
+                        onBuildShapes = { shapeStart = null; building = true },
+                        canUndo = grids.canUndo,
+                        canRedo = grids.canRedo,
+                        onUndo = { grids.undo() },
+                        onRedo = { grids.redo() },
+                        onHold = { heldGrid = it; if (it == null) grids.settle() }
                     )
                 }
             }
@@ -417,9 +589,9 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                 Box(
                     modifier = Modifier
                         .align(drawerAlignment)
-                        .padding(drawerHorizontalPadding)
+                        .padding(drawerPadding)
                 ) {
-                    HarakatGuidePanel(
+                    drawers.SaveableStateProvider("harakat") { HarakatGuidePanel(
                         activeMainQalamPx = activeMainBrushSizePx,
                         placedGhosts = harakatGhosts,
                         onPlaceGhostGuide = { ghost ->
@@ -432,18 +604,37 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                         },
                         onSwitchToMatchedHarakatBrush = pens::useHarakat,
                         onExportHarakatSvg = { mark ->
-                            saveVector(mark.id) { prokhatMarkSvg(mark.id, activeMainBrushSizePx) }
-                        }
-                    )
+                            saveVector(mark.id) { mark.svg() }
+                        },
+                        onAddToCanvas = ::addToCanvas,
+                        onEditAsShape = { mark ->
+                            val place = placeOf(mark, harakatGhosts.guideFor(mark, selectedGhostId))
+                            shapeStart = mark.rings(place.centre, place.side, place.degrees)
+                            building = true
+                        },
+                        selectedGhost = harakatGhosts.firstOrNull { it.instanceId == selectedGhostId },
+                        onDuplicateGhost = { ghost ->
+                            val copy = ghost.another(canvasWidthPx.toFloat(), canvasHeightPx.toFloat())
+                            harakatGhosts = harakatGhosts + copy
+                            selectedGhostId = copy.instanceId
+                        },
+                        onDeleteGhost = { ghost ->
+                            harakatGhosts = harakatGhosts.filterNot { it.instanceId == ghost.instanceId }
+                            selectedGhostId = null
+                        },
+                        guideTaps = guideTaps,
+                        clearPx = ::clearPx
+                    ) }
                 }
             }
             ProKhatDrawerTab.MPENCIL -> {
                 Box(
                     modifier = Modifier
                         .align(drawerAlignment)
-                        .widthIn(min = 380.dp, max = 480.dp)
+                        .padding(start = if (dockOnLeft) besideBar else 16.dp, end = if (dockOnLeft) 16.dp else besideBar,
+                            bottom = overTimeline)
+                        .widthIn(min = 348.dp, max = 448.dp)
                         .fillMaxHeight(0.80f)
-                        .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(18.dp))
                 ) {
                     MPencilPreferencesScreen(
@@ -459,6 +650,9 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
 
     }
 }
+
+/** A pen's name and width in that order. The name stands apart (U+2068, U+2069), or Arabic would carry the number to its own left. */
+internal fun penLabel(name: String, px: Float) = "\u200E\u2068$name\u2069 · ${px.roundToInt()} px"
 
 @Composable
 private fun StudioPillTab(label: String, active: Boolean, onClick: () -> Unit) {

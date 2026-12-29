@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,6 +120,7 @@ fun SourceEditor(vm: CanvasViewModel) {
             shipped = null
         }
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { scope.launch { take(vm.decodeSource(it)) } } }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { scope.launch { take(vm.decodeSource(it)) } } }
     BackHandler { vm.sourceEditing = null }
@@ -178,8 +180,8 @@ fun SourceEditor(vm: CanvasViewModel) {
                         ImportMenu(importing, onDismiss = { importing = false }) { choice ->
                             importing = false
                             when (choice) {
-                                0 -> photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                1 -> file.launch(arrayOf("image/*"))
+                                0 -> photo.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context)
+                                1 -> file.launchOrTell(arrayOf("image/*"), context)
                                 2 -> library = true
                                 else -> scope.launch { take(vm.pastedSource()) }
                             }

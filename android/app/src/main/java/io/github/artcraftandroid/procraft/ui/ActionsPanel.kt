@@ -1,6 +1,7 @@
 package io.github.artcraftandroid.procraft.ui
 
 import io.github.artcraftandroid.procraft.InterfaceSwitch
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.content.Context
 import android.content.Intent
@@ -226,11 +227,11 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
     fun file(private: Boolean) {
         privately = private
         // a video's frames come in too
-        pickFile.launch(arrayOf("image/*", "video/*"))
+        pickFile.launchOrTell(arrayOf("image/*", "video/*"), context)
     }
     fun photoFrom(private: Boolean) {
         privately = private
-        pickPhoto.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo), context)
     }
     fun camera(private: Boolean) {
         privately = private
@@ -238,8 +239,8 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
     }
     val model = vm.modelOpen
     val tabs = if (model) ModelTabs else Tabs
-    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { pickFile.launch(arrayOf("image/*")) },
-        pickPhoto = { pickPhoto.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { pickFile.launchOrTell(arrayOf("image/*"), context) },
+        pickPhoto = { pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context) },
         takePhoto = { runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") } },
     ) else when (shownTab) {
         0 -> listOf(
@@ -707,6 +708,7 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
 private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
+    val context = LocalContext.current
     val importer = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::offerPlugin)
     }
@@ -715,7 +717,7 @@ private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onB
             Icon(PcIcons.ChevronLeft, contentDescription = tr("Back"), tint = Pc.PanelTitle, modifier = Modifier.size(22.dp))
         }
         Text(tr("Plugins"), color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-        Box(Modifier.height(34.dp).clickable { importer.launch(arrayOf("*/*")) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.height(34.dp).clickable { importer.launchOrTell(arrayOf("*/*"), context) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             Text(tr("Import"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
         }
     }
@@ -1114,11 +1116,12 @@ private fun PluginActionRow(label: String, onClick: () -> Unit) {
 @Composable
 private fun PluginFileRow(file: PluginFile, vm: CanvasViewModel) {
     val picture = file.accepts == io.github.artcraftandroid.procraft.core.PluginFileKind.PICTURE
+    val context = LocalContext.current
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { if (picture) vm.pickPluginPicture(file.key, it) else vm.pickPluginSound(file.key, it) }
     }
     Row(
-        Modifier.fillMaxWidth().height(44.dp).clickable { picker.launch(arrayOf(if (picture) "image/*" else "audio/*")) }.padding(start = 16.dp, end = 16.dp),
+        Modifier.fillMaxWidth().height(44.dp).clickable { picker.launchOrTell(arrayOf(if (picture) "image/*" else "audio/*"), context) }.padding(start = 16.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(file.label, color = Pc.ActionsRow, fontSize = 17.sp, maxLines = 1)

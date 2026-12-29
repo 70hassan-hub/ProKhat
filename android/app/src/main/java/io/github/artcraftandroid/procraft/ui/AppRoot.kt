@@ -183,6 +183,11 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             GuideOverlay(vm)
             vm.session?.let { session ->
                 androidx.compose.runtime.key(session) {
+                    com.prokhat.ui.CanvasPreparing({ runCatching { session.activity().frames }.getOrNull() != 0uL })
+                }
+            }
+            vm.session?.let { session ->
+                androidx.compose.runtime.key(session) {
                     com.prokhat.ui.ProKhatStudioHost(vm, session,
                         !vm.barsHidden && vm.panel == Panel.NONE && !vm.studioOpen &&
                         !vm.transforming && !vm.selecting && vm.cropRect == null && vm.adjustment == null &&

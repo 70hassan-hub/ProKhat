@@ -26,12 +26,21 @@ import kotlin.math.roundToLong
 data class MPencilPrefs(
     val pressureGamma: Float = 1.0f,
     val palmRejectionMs: Long = 250L,
-    val stylusOnlyDraw: Boolean = true,
+    /** Whether only the pen paints, as chosen here; null while never chosen, when it goes by [penSeen]. */
+    val stylusOnlyDraw: Boolean? = null,
     val showHoverCursor: Boolean = true,
     val lock144Hz: Boolean = true,
     val doubleTapAction: StylusAction = StylusAction.TOGGLE_HARAKAT_QALAM,
-    val secondaryAction: StylusAction = StylusAction.OPEN_QUICK_MENU
-)
+    val secondaryAction: StylusAction = StylusAction.OPEN_QUICK_MENU,
+    /** A pen has come to the canvas on this device. */
+    val penSeen: Boolean = false
+) {
+    /**
+     * Whether a finger is kept from painting. Until a pen is seen it is not, or a tablet without
+     * one could draw nothing. A [mouse] never is: no hand rests on the screen with it.
+     */
+    fun stylusOnly(mouse: Boolean = false): Boolean = !mouse && (stylusOnlyDraw ?: penSeen)
+}
 
 @Composable
 fun MPencilPreferencesScreen(
@@ -113,8 +122,12 @@ fun MPencilPreferencesScreen(
             ) {
                 ToggleRow(
                     title = "Stylus-Only Painting",
-                    subtitle = "Fingers pan, zoom, rotate, and trigger undo/redo only",
-                    checked = prefs.stylusOnlyDraw,
+                    subtitle = if (prefs.stylusOnlyDraw == null && !prefs.penSeen) {
+                        "Fingers paint until a pen is first used here · يرسم الإصبع إلى أن يُستعمل القلم هنا أول مرة"
+                    } else {
+                        "Fingers pan, zoom, rotate, and trigger undo/redo only"
+                    },
+                    checked = prefs.stylusOnly(),
                     onCheckedChange = { onPrefsChange(prefs.copy(stylusOnlyDraw = it)) }
                 )
                 HorizontalDivider(color = Color(0xFF2B303C))

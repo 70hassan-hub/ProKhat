@@ -56,11 +56,13 @@ class SaveToDeviceActivity : ComponentActivity() {
                 Toast.makeText(applicationContext, tr("Couldn't save the file"), Toast.LENGTH_LONG).show()
                 finish()
             }
-            files.size == 1 -> saveOne.launch(
-                Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
-                    .putExtra(Intent.EXTRA_TITLE, files[0].name),
-            )
-            else -> saveInto.launch(null)
+            files.size == 1 -> if (!saveOne.launchOrTell(
+                    Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
+                        .putExtra(Intent.EXTRA_TITLE, files[0].name),
+                    applicationContext,
+                )
+            ) finish()
+            else -> if (!saveInto.launchOrTell(null, applicationContext)) finish()
         }
     }
 

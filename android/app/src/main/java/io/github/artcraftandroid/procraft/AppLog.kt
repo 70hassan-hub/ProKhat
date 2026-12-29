@@ -22,13 +22,20 @@ object AppLog {
     private const val TAG = "ProCraft"
 
     /** How many of the last runs' ends are told. */
-    private const val EXITS = 5
+    private const val EXITS = 8
 
     /** The most of a trace that is read, bytes (the core tells at most 48 KB of it). */
     private const val TRACE_READ_MOST = 4 shl 20
 
     /** How many of the last runs' ends the GPU's start looks at (see the core's gpu_last_runs). */
     private const val GPU_RUNS = 3
+
+    /** How many of the last ends they are looked for in: the GPU's probe ends after each update, and is no run of the app's. */
+    private const val ENDS_LOOKED_AT = 16
+
+    /** How long a process that just ended is waited for to be told of, and how often it is looked for. */
+    private const val END_TOLD_MS = 1_000L
+    private const val END_LOOK_MS = 50L
 
     /** The most of a crash's trace read for the GPU's start, bytes: its threads come before the rest. */
     private const val GPU_TRACE_READ_MOST = 1 shl 20
@@ -140,7 +147,7 @@ object AppLog {
         toFile(LogLevel.INFO, "last runs", "how the last ${exits.size} runs ended, the newest first:")
         for (exit in exits) {
             val trace = if (exit.timestamp > told) trace(exit) else null
-            toFile(LogLevel.INFO, "last runs", exitLine(exit) + (trace?.let { "\n" + it.trimEnd().prependIndent("    ") } ?: ""))
+            toFile(LogLevel.INFO, "last runs", exitLine(exit, context.applicationInfo.processName) + (trace?.let { "\n" + it.trimEnd().prependIndent("    ") } ?: ""))
         }
         prefs.edit().putLong(EXIT_TOLD, exits.maxOf { it.timestamp }).apply()
     }
@@ -153,15 +160,55 @@ object AppLog {
      * is read only for a recent crash in native code.
      */
     fun toGpuStart(context: Context) {
+        // (once a process: a try under way in this one, as its activity is made again, is no crash)
+        if (!gpuStartTold.compareAndSet(false, true)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) toldEnds(ends(context))
         val runs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) endedRuns(context) else emptyList()
         runCatching { io.github.artcraftandroid.procraft.core.gpuLastRuns(runs, Build.FINGERPRINT) }
             .onFailure { w(TAG, "how the last runs ended, for the GPU", it) }
     }
 
+    private val gpuStartTold = java.util.concurrent.atomic.AtomicBoolean()
+
+    /**
+     * Hands the core how the GPU's probe ended, one that died after [since] (milliseconds since 1970): ended by
+     * the system or the person, it says nothing of the driver (see the core's gpu_processes_ended). How a process
+     * ended is known a moment after it is gone, by a signal at first and then why.
+     */
+    suspend fun endsToGpu(context: Context, since: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        var ends = ends(context)
+        kotlinx.coroutines.withTimeoutOrNull(END_TOLD_MS) {
+            while (ends.none { it.timestamp >= since && it.processName.endsWith(PROBE_PROCESS) && it.reason != ApplicationExitInfo.REASON_SIGNALED }) {
+                kotlinx.coroutines.delay(END_LOOK_MS)
+                ends = ends(context)
+            }
+        }
+        toldEnds(ends)
+    }
+
+    /** How the app's processes ended lately, the GPU's probe's among them, newest first. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun ends(context: Context): List<ApplicationExitInfo> = runCatching {
+        context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(context.packageName, 0, ENDS_LOOKED_AT).orEmpty()
+    }.getOrElse {
+        w(TAG, "how the app's processes ended couldn't be read", it)
+        emptyList()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun toldEnds(ends: List<ApplicationExitInfo>) {
+        val memoryTold = ActivityManager.isLowMemoryKillReportSupported()
+        runCatching {
+            io.github.artcraftandroid.procraft.core.gpuProcessesEnded(
+                ends.map { io.github.artcraftandroid.procraft.core.EndedProcess(it.timestamp, endReason(it.reason, it.status, memoryTold)) },
+            )
+        }.onFailure { w(TAG, "how the app's processes ended, for the GPU", it) }
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     private fun endedRuns(context: Context): List<io.github.artcraftandroid.procraft.core.EndedRun> = runCatching {
-        context.getSystemService(ActivityManager::class.java)
-            ?.getHistoricalProcessExitReasons(context.packageName, 0, GPU_RUNS).orEmpty()
+        runsOf(ends(context), context.applicationInfo.processName, GPU_RUNS) { it.processName }
             .map { exit ->
                 val native = exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
                 val trace = if (native) runCatching { exit.traceInputStream?.use { readAtMost(it, GPU_TRACE_READ_MOST) } }.getOrNull() else null
@@ -177,8 +224,11 @@ object AppLog {
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun exitLine(exit: ApplicationExitInfo): String = buildString {
-        append("${java.time.Instant.ofEpochMilli(exit.timestamp)}: ${reasonWords(exit.reason)} (reason ${exit.reason}, status ${exit.status}), ")
+    private fun exitLine(exit: ApplicationExitInfo, app: String): String = buildString {
+        append("${java.time.Instant.ofEpochMilli(exit.timestamp)}: ")
+        // the GPU's probe, in a process of its own: its crash closed nothing the person saw
+        if (exit.processName != app) append("(the process ${exit.processName}) ")
+        append("${reasonWords(exit.reason)} (reason ${exit.reason}, status ${exit.status}), ")
         append("${importanceWords(exit.importance)} (importance ${exit.importance}), ")
         append("holding ${exit.pss shr 10} MB (${exit.rss shr 10} MB resident)")
         exit.description?.takeIf { it.isNotBlank() }?.let { append(": $it") }
@@ -287,6 +337,17 @@ object AppLog {
             "Wide Color ${when (wideColor) { true -> "on"; false -> "off"; null -> "unknown" }}"
     }
 }
+
+/** Of [ends] (each of the process [name] says), the newest [most] that are the app's own runs, in [process]. */
+internal fun <T> runsOf(ends: List<T>, process: String, most: Int, name: (T) -> String?): List<T> =
+    ends.filter { name(it) == process }.take(most)
+
+/**
+ * Why a process ended, by the system's [reason] and [status]: where the system can't tell ending one for memory
+ * apart ([memoryTold]), it says killed by a signal (9), and memory is what that is.
+ */
+internal fun endReason(reason: Int, status: Int, memoryTold: Boolean): Int =
+    if (!memoryTold && reason == 2 && status == 9) 3 else reason // REASON_SIGNALED, SIGKILL; REASON_LOW_MEMORY
 
 /** What the system's trim [level] says, for the log: its number and name, as `onTrimMemory` gives it. */
 internal fun trimLevelSaid(level: Int): String = "trim level $level (" + when (level) {

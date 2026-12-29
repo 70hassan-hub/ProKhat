@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -435,6 +436,7 @@ private fun TextBar(vm: CanvasViewModel) {
 private fun TextStyleSheet(vm: CanvasViewModel, info: TextInfo) {
     var page by remember { mutableIntStateOf(0) }
     val sheetWide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp >= WIDE_SHEET
+    val context = androidx.compose.ui.platform.LocalContext.current
     val importFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importFonts(uris)
     }
@@ -458,7 +460,7 @@ private fun TextStyleSheet(vm: CanvasViewModel, info: TextInfo) {
             Row(Modifier.height(43.dp).clip(CircleShape).background(SheetCapsule), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     tr("Import"), color = CapsuleInk, fontSize = 15.sp,
-                    modifier = Modifier.clickable { importFont.launch(arrayOf("font/ttf", "font/otf", "font/sfnt", "font/collection", "application/font-sfnt", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) }.padding(horizontal = 14.dp),
+                    modifier = Modifier.clickable { importFont.launchOrTell(arrayOf("font/ttf", "font/otf", "font/sfnt", "font/collection", "application/font-sfnt", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"), context) }.padding(horizontal = 14.dp),
                 )
                 Text(tr("Cancel"), color = CapsuleInk, fontSize = 15.sp, modifier = Modifier.clickable { vm.cancelTextStyle() }.padding(horizontal = 14.dp))
             }

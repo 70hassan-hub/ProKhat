@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -382,6 +383,7 @@ fun BoxWithConstraintsScope.TextStyleSheet(vm: PocketViewModel) {
     } else {
         textSheetFrame(maxWidth, maxHeight, footButtons(), t.styleTall, WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val importFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) t.importFonts(uris) }
     val shape = SmoothCornerShape(PocketSize.SheetCorner)
     Box(
@@ -411,7 +413,7 @@ fun BoxWithConstraintsScope.TextStyleSheet(vm: PocketViewModel) {
         SheetDisc(PcIcons.Cross, tr("Cancel"), xs[0], s.CancelGlyph, k.button, k.glyph) { t.cancelStyle() }
         SheetDisc(PcIcons.Keyboard, tr("Show Keyboard"), xs[1], s.KeyboardGlyph, k.button, k.glyph) { t.showKeyboard() }
         SheetDisc(PcIcons.TabImport, tr("Import"), xs[2], s.ImportGlyph, k.button, k.glyph) {
-            importFont.launch(arrayOf("font/ttf", "font/otf", "font/sfnt", "font/collection", "application/font-sfnt", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"))
+            importFont.launchOrTell(arrayOf("font/ttf", "font/otf", "font/sfnt", "font/collection", "application/font-sfnt", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"), context)
         }
         SheetDisc(PcIcons.DoneTick, tr("Done"), xs[3], s.DoneGlyph, if (c.light) TextDone else c.accent, Color.White) { t.end(true) }
         // Typeface | Design | Attributes

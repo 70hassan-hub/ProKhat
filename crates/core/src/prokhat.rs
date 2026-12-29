@@ -8,7 +8,7 @@ pub fn prokhat_shape_mesh(json: String, width: u32, height: u32, gap: f32) -> Op
     builder::build(&json, width, height, gap)
 }
 
-use crate::{qalam_marks, studio_grid, CanvasSession};
+use crate::{studio_grid, CanvasSession};
 
 #[uniffi::export]
 pub fn prokhat_grid_svg(json: String, width: u32, height: u32, sheet: bool) -> Option<String> {
@@ -51,18 +51,9 @@ fn sheet_paper(stack: &studio_grid::OverlayStack) -> &'static str {
     best.0
 }
 
-#[uniffi::export]
-pub fn prokhat_mark_svg(id: String, width: f32) -> Option<String> {
-    if !width.is_finite() { return None; }
-    let mark = qalam_marks::lookup_harakat(&id)?;
-    Some(qalam_marks::export_harakat_svg(&mark, width.clamp(1.0, 512.0), "#191D35"))
-}
-
 #[test]
 fn studio_export() {
     assert!(prokhat_grid_svg("{}".into(), 100, 100, false).is_none());
-    assert!(prokhat_mark_svg("fatha".into(), 32.).unwrap().contains("<svg"));
-    assert!(prokhat_mark_svg("bad".into(), 32.).is_none());
 }
 
 use procraft_engine::geom::Vec2;

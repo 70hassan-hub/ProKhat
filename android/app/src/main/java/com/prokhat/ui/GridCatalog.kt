@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -133,12 +135,20 @@ private fun shelves(plates: Map<Int, GridPlate>, saved: List<StackPresetEntry>):
 
 @Composable
 internal fun GridCatalog(saved: List<StackPresetEntry>, active: Int, close: () -> Unit,
+                         delete: ((StackPresetEntry) -> Unit)? = null,
                          apply: (StackPresetEntry, Boolean) -> Unit) {
     val plates = rememberPlates()
     val groups = remember(plates, saved) { shelves(plates, saved) }
     var shelf by remember { mutableStateOf(Shelf.LOGOS) }
     var query by remember { mutableStateOf("") }
     var replace by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<StackPresetEntry?>(null) }
+    deleting?.let { entry ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("Delete “${entry.name}”? · حذف «${entry.name}»؟") },
+            confirmButton = { Button(onClick = { deleting = null; delete?.invoke(entry) }) { Text("Delete · حذف") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel · إلغاء") } })
+    }
     val needle = query.trim().map { it.digitToIntOrNull()?.digitToChar() ?: it }.joinToString("")
     val choices = if (needle.isBlank()) groups.getValue(shelf) else groups.values.flatten().filter {
         it.name.contains(needle, ignoreCase = true)
@@ -197,9 +207,15 @@ internal fun GridCatalog(saved: List<StackPresetEntry>, active: Int, close: () -
                                             }
                                         }
                                     }
-                                    Text(if (fits) entry.name else "Stack limit · 64", Modifier.padding(10.dp),
-                                        color = Color.White, style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (fits) entry.name else "Stack limit · 64", Modifier.weight(1f).padding(10.dp),
+                                            color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (delete != null && entry in saved) TextButton(onClick = { deleting = entry }) {
+                                            Text("×", Modifier.semantics { contentDescription = "Delete ${entry.name}" },
+                                                color = Color(0xFFFF8888))
+                                        }
+                                    }
                                 }
                             }
                         }

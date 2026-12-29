@@ -33,6 +33,8 @@ Paste all of `prokhat-base64.txt` into `PROKHAT_KEYSTORE_BASE64` and the passwor
 
 **Keep `prokhat.p12` and its password somewhere safe outside GitHub**, which never shows a secret again. If they are lost, no later build can update the installed app. Never commit them: this repository is public, and anyone with the key can sign an app that replaces yours.
 
+To see at once whether GitHub has both, run [Signing secrets check](../.github/workflows/signing-check.yml). It needs a moment, not a whole build, and shows no values.
+
 ## The first build with it
 
 The app already on the tablet has another key. Export its artwork, brushes and grids, uninstall it, then install the new build. Later builds install over it. Each run's summary shows the key's fingerprint, which stays the same from build to build.

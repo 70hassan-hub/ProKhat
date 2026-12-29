@@ -1,6 +1,7 @@
 package com.prokhat.store
 
 import android.content.Context
+import android.util.AtomicFile
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.prokhat.input.StylusAction
@@ -8,7 +9,9 @@ import com.prokhat.ui.ArabicCalligraphyBrushUi
 import com.prokhat.ui.CalligraphyBrushSetUi
 import com.prokhat.ui.FACTORY_ARABIC_SET_ID
 import com.prokhat.ui.GridOverlayType
+import com.prokhat.ui.Haraka
 import com.prokhat.ui.MPencilPrefs
+import com.prokhat.ui.PlacedHarakatGhost
 import com.prokhat.ui.QalamAngleMode
 import com.prokhat.ui.StackOverlayLayer
 import com.prokhat.ui.StackPresetEntry
@@ -16,10 +19,25 @@ import com.prokhat.ui.StudioLibraryBrush
 import com.prokhat.ui.StudioPenInUse
 import com.prokhat.ui.defaultCalligraphyBrushSets
 import com.prokhat.ui.factoryDefaultArabicBrushes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+
+/** What the studio keeps, written one at a time and in order, to its end though the artwork or the window goes. */
+internal val studioWrites = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+/** What the studio lays over one artwork: the grids and trace guides, the selected one of each, and its paper. */
+internal data class StudioGuides(
+    val layers: List<StackOverlayLayer> = emptyList(),
+    val layer: String? = null,
+    val ghosts: List<PlacedHarakatGhost> = emptyList(),
+    val ghost: String? = null,
+    val paper: String? = null
+)
 
 /**
  * Complete offline zero-GMS persistence for ProKhat on HarmonyOS:
@@ -27,6 +45,7 @@ import java.util.UUID
  *  - Portable single-set `.prokhat-brushes.json` serializer/deserializer for SAF pack sharing
  *  - Native Rust brush library path (`filesDir/prokhat/brushes.json`)
  *  - Custom saved grid overlay stack presets (`filesDir/prokhat/grid_presets.json`)
+ *  - An artwork's own grids, trace guides and paper (`prokhat-guides.json` in the artwork's folder)
  *  - M-Pencil pressure gamma, palm guard, side gestures, Ahar paper ground, & RTL dock side
  */
 class ProKhatPrefsStore(context: Context) {
@@ -46,18 +65,21 @@ class ProKhatPrefsStore(context: Context) {
     fun loadMPencilPrefs(): MPencilPrefs = MPencilPrefs(
         pressureGamma = prefs.getFloat("mpencil_gamma", 1.0f),
         palmRejectionMs = prefs.getLong("mpencil_palm_ms", 250L),
-        stylusOnlyDraw = prefs.getBoolean("mpencil_stylus_only", true),
+        stylusOnlyDraw = if (prefs.contains("mpencil_stylus_only")) prefs.getBoolean("mpencil_stylus_only", true) else null,
         showHoverCursor = prefs.getBoolean("mpencil_hover", true),
         lock144Hz = prefs.getBoolean("display_lock_144hz", true),
         doubleTapAction = parseStylusAction(prefs.getString("mpencil_double_tap", null), StylusAction.TOGGLE_HARAKAT_QALAM),
-        secondaryAction = parseStylusAction(prefs.getString("mpencil_secondary", null), StylusAction.OPEN_QUICK_MENU)
+        secondaryAction = parseStylusAction(prefs.getString("mpencil_secondary", null), StylusAction.OPEN_QUICK_MENU),
+        penSeen = prefs.getBoolean("mpencil_seen", false)
     )
 
     fun saveMPencilPrefs(p: MPencilPrefs) {
         prefs.edit()
             .putFloat("mpencil_gamma", p.pressureGamma)
             .putLong("mpencil_palm_ms", p.palmRejectionMs)
-            .putBoolean("mpencil_stylus_only", p.stylusOnlyDraw)
+            // (only once chosen: the other settings are saved with it)
+            .apply { p.stylusOnlyDraw?.let { putBoolean("mpencil_stylus_only", it) } }
+            .putBoolean("mpencil_seen", p.penSeen)
             .putBoolean("mpencil_hover", p.showHoverCursor)
             .putBoolean("display_lock_144hz", p.lock144Hz)
             .putString("mpencil_double_tap", p.doubleTapAction.name)
@@ -278,6 +300,61 @@ class ProKhatPrefsStore(context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
+    // --- What is laid over one artwork, kept in its folder ---
+
+    private fun guidesFile(folder: File) = AtomicFile(File(folder, "prokhat-guides.json"))
+
+    internal fun saveGuides(folder: File, guides: StudioGuides) {
+        // (an artwork deleted meanwhile is not made again)
+        check(folder.isDirectory)
+        val data = JSONObject().put("format", 1)
+            .put("layers", JSONArray().apply { guides.layers.forEach { put(encodeLayer(it)) } })
+            .put("layer", guides.layer ?: JSONObject.NULL)
+            .put("ghosts", JSONArray().apply {
+                guides.ghosts.forEach { g ->
+                    put(JSONObject().put("id", g.instanceId).put("mark", g.mark.id)
+                        .put("x", g.xFraction.toDouble()).put("y", g.yFraction.toDouble())
+                        .put("size", g.scalePx.toDouble()).put("rot", g.rotationDeg.toDouble())
+                        .put("opacity", g.opacity.toDouble()).put("locked", g.locked))
+                }
+            })
+            .put("ghost", guides.ghost ?: JSONObject.NULL)
+            .put("paper", guides.paper ?: JSONObject.NULL)
+            .toString().toByteArray()
+        val file = guidesFile(folder)
+        val stream = file.startWrite()
+        try {
+            stream.write(data)
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+
+    /** Null where there are none, or they can't be read. A mark not in [marks] is left out. */
+    internal fun loadGuides(folder: File, marks: () -> List<Haraka>): StudioGuides? = runCatching {
+        val data = JSONObject(guidesFile(folder).readFully().toString(Charsets.UTF_8))
+        require(data.getInt("format") == 1)
+        fun chosen(key: String) = if (data.isNull(key)) null else data.getString(key)
+        val layers = data.getJSONArray("layers")
+        val ghosts = data.getJSONArray("ghosts")
+        val byId = if (ghosts.length() == 0) emptyMap() else marks().associateBy { it.id }
+        StudioGuides(
+            layers = (0 until layers.length()).mapNotNull { decodeLayer(layers.getJSONObject(it)) }.take(64),
+            layer = chosen("layer"),
+            ghosts = (0 until ghosts.length()).mapNotNull { i ->
+                val g = ghosts.getJSONObject(i)
+                val mark = byId[g.getString("mark")] ?: return@mapNotNull null
+                PlacedHarakatGhost(g.getString("id"), mark, g.getDouble("x").toFloat(), g.getDouble("y").toFloat(),
+                    g.getDouble("size").toFloat(), g.getDouble("rot").toFloat(), g.getDouble("opacity").toFloat(),
+                    g.getBoolean("locked"))
+            },
+            ghost = chosen("ghost"),
+            paper = chosen("paper")
+        )
+    }.getOrNull()
 
     private fun encodeLayer(l: StackOverlayLayer): JSONObject = JSONObject().apply {
         put("id", l.id)

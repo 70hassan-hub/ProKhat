@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.launch
@@ -300,8 +301,8 @@ fun GalleryScreen(vm: CanvasViewModel) {
                     onAbout = { about = true },
                     onSelect = { selecting = true },
                     onNew = { newCanvas = !newCanvas },
-                    onImport = { importFile.launch(arrayOf("*/*")) },
-                    onPhoto = { photo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onImport = { importFile.launchOrTell(arrayOf("*/*"), context) },
+                    onPhoto = { photo.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context) },
                 )
             }
             // into a stack the gallery goes at once and the stack's artworks fly out of its cell to
@@ -662,8 +663,8 @@ fun GalleryScreen(vm: CanvasViewModel) {
                     moreOpen = false
                     when (action) {
                         GalleryAction.SELECT -> selecting = true
-                        GalleryAction.IMPORT -> importFile.launch(arrayOf("*/*"))
-                        GalleryAction.PHOTO -> photo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        GalleryAction.IMPORT -> importFile.launchOrTell(arrayOf("*/*"), context)
+                        GalleryAction.PHOTO -> photo.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context)
                         GalleryAction.STACK -> {
                             vm.stackPicked(picked().entries)
                             endSelecting()

@@ -13,7 +13,8 @@
 //! device again and again, or as a canvas opens, sends the rest of the run, and later starts in the
 //! same build, to OpenGL ES (see [`lost`]), and so does a canvas Vulkan couldn't make at all. A
 //! start left on OpenGL ES by a crash in Vulkan's try tries Vulkan once more in each later build
-//! (see [`start_crash`]).
+//! (see [`start_crash`]). On Android the first try in each build is made in a process of its own, so
+//! that a driver crashing in it closes nothing the person sees (see [`probe`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -23,12 +24,16 @@ use procraft_gpu::Gpu;
 
 mod driver_crashes;
 mod lost;
+mod probe;
 mod start_crash;
 
 pub(crate) use driver_crashes::EndedRun;
+pub(crate) use lost::{LOST_RECORD, canvas_made, canvas_retried};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) use lost::{canvas_failed, lost, recover};
-pub(crate) use lost::{canvas_made, canvas_retried};
+pub(crate) use probe::probe_under_way;
+use probe::wait_for_probe;
+pub(crate) use start_crash::NOTE as CRASH_RECORD;
 
 static DEVICE: Mutex<Option<Gpu>> = Mutex::new(None);
 
@@ -128,6 +133,8 @@ pub fn keep_device(gpu: &Gpu) {
 #[uniffi::export]
 pub fn warm_gpu() {
     start_log();
+    // (the driver being tried in another process: this one goes by how that went)
+    wait_for_probe();
     let mut kept = kept();
     if kept.as_ref().is_some_and(|g| !g.is_lost()) {
         return;
@@ -232,7 +239,13 @@ fn start_by_record(
         let key = start_crash::key_of(build, commit);
         start_crash::note_unfinished(dir, &key, order);
         let start = lost::start_for(dir, build, order, start_in(dir, order));
-        start_crash::start_from(dir, &key, order, start, named)
+        let start = start_crash::start_from(dir, &key, order, start, named);
+        // kept even where some of the canvases' pipelines fail on it: giving way to Vulkan would
+        // crash the app again
+        if start_crash::keeps_opengl(dir, &key, order, start) {
+            procraft_gpu::vulkan_crashed(true);
+        }
+        start
     });
     lost::start_known(record.map(|(dir, _)| dir.as_path()), order, start, known, named)
 }
@@ -240,6 +253,13 @@ fn start_by_record(
 /// Backend `backend` is about to be tried.
 pub(crate) fn trying(backend: usize) {
     note(backend, Stage::Trying);
+}
+
+/// The backend the app's device was made from, by its index; the first where none was.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(crate) fn made_from() -> usize {
+    let backend = BACKEND.load(Ordering::Relaxed);
+    if backend == usize::MAX { 0 } else { backend }
 }
 
 /// The app's device is made, from backend `backend`.
@@ -263,6 +283,13 @@ impl Showing {
         }
         note(backend, Stage::Trying);
         Showing(Some(backend))
+    }
+
+    /// Another device is made to show it on: from now on a crash counts against that one's backend,
+    /// and the end of the first's try says nothing over it.
+    pub(crate) fn again(&mut self) {
+        self.0 = None;
+        *self = Showing::begin();
     }
 
     /// The canvas has shown (a frame presented): its backend draws.
@@ -347,7 +374,23 @@ fn making_pipeline(label: &str, entry: &str) {
         && let Some((dir, _)) = record()
     {
         making_in(&dir, label, entry);
+        if CRASHES.load(Ordering::Relaxed)
+            && let Some((backend, Stage::Trying)) = read(&std::fs::read_to_string(dir.join(RECORD)).unwrap_or_default())
+            && Gpu::backends().get(backend) == Some(&procraft_gpu::wgpu::Backends::VULKAN)
+        {
+            std::process::abort();
+        }
     }
+}
+
+/// Whether Vulkan is to crash as its first pipeline is made (see [`gpu_crash_on_vulkan`]).
+static CRASHES: AtomicBool = AtomicBool::new(false);
+
+/// Vulkan crashes this process as its first pipeline is made, as a bad driver would: for trying, on
+/// an emulator or in a debug build (the app calls it in no other), what the app does then.
+#[uniffi::export]
+pub fn gpu_crash_on_vulkan() {
+    CRASHES.store(true, Ordering::Relaxed);
 }
 
 /// The record held open while a try names its pipelines (see [`making_in`]): its file, the file

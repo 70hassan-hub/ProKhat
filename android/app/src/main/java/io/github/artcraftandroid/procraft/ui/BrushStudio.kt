@@ -143,6 +143,17 @@ internal val PadLeast = 21.dp + 145.dp + 13.dp + 73.dp + 13.dp + 44.dp + 20.dp
  */
 internal fun studioSideBySide(width: Dp, height: Dp) = width > height && width >= PagesAndSettings + PadLeast
 
+/** The Preview card's width to its height, as measured in each layout. */
+private fun previewCardRatio(sideBySide: Boolean) = if (sideBySide) 278.5f / 91.5f else 623f / 200f
+
+/**
+ * Whether the Preview page's card holds its place over the settings that change it, in the
+ * [width] × [height] they share: where it, its title and their gaps (70) leave the settings half of
+ * it. In less (a phone held sideways) it scrolls with them, so they can all be reached.
+ */
+internal fun previewStays(width: Dp, height: Dp, sideBySide: Boolean) =
+    (width - 40.dp) / previewCardRatio(sideBySide) + 70.dp <= height * 0.5f
+
 /** The studio is laid side by side (see [studioSideBySide]): its settings take that layout's shapes. */
 internal val LocalStudioSideBySide = androidx.compose.runtime.staticCompositionLocalOf { false }
 
@@ -810,11 +821,31 @@ private fun StudioPad(vm: CanvasViewModel, modifier: Modifier) {
 @Composable
 private fun StudioSettings(vm: CanvasViewModel, modifier: Modifier) {
     val tab = STUDIO_TABS.getOrNull(vm.studioTab) ?: return
+    val first = tab.sections.first()
+    if (first.controls.singleOrNull() != StudioControl.PreviewCard) return StudioSections(vm, tab, modifier)
+    BoxWithConstraints(modifier) {
+        if (!previewStays(maxWidth, maxHeight, LocalStudioSideBySide.current)) StudioSections(vm, tab, Modifier.fillMaxSize())
+        else Column(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Spacer(Modifier.height(25.dp))
+                Text(first.title.orEmpty(), color = StudioHeader, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                Spacer(Modifier.height(gap(Edge.TITLE, StudioControl.PreviewCard)))
+                StudioControlView(vm, StudioControl.PreviewCard)
+            }
+            StudioSections(vm, tab, Modifier.fillMaxWidth().weight(1f), previewAbove = true)
+        }
+    }
+}
+
+/** A page's sections, scrolling; with [previewAbove], all but the first, the Preview card shown over them. */
+@Composable
+private fun StudioSections(vm: CanvasViewModel, tab: StudioTab, modifier: Modifier, previewAbove: Boolean = false) {
     // each section opens at its top
     Column(modifier.kineticVerticalScroll(remember(vm.studioTab) { androidx.compose.foundation.ScrollState(0) }).padding(start = 20.dp, end = 20.dp, bottom = 77.dp)) {
         // what the space above each thing follows: a control, a title, or the top
-        var above: Any = Edge.TOP
+        var above: Any = if (previewAbove) StudioControl.PreviewCard else Edge.TOP
         tab.sections.forEachIndexed { k, section ->
+            if (previewAbove && k == 0) return@forEachIndexed
             // the About page is headed by the brush's name
             val about = section.controls.firstOrNull() == StudioControl.About
             val title = section.title ?: vm.studioName.takeIf { about }
@@ -931,7 +962,7 @@ private fun StudioControlView(vm: CanvasViewModel, c: StudioControl) {
         // the brush's stroke filling the card's height, its name over it on a patch of the card's own colour
         StudioControl.PreviewCard -> Box(
             Modifier.fillMaxWidth()
-                .aspectRatio(if (LocalStudioSideBySide.current) 278.5f / 91.5f else 623f / 200f)
+                .aspectRatio(previewCardRatio(LocalStudioSideBySide.current))
                 .clip(RoundedCornerShape(12.dp))
                 .background(PreviewCardFill).border(1.dp, PreviewCardEdge, RoundedCornerShape(12.dp)),
         ) {

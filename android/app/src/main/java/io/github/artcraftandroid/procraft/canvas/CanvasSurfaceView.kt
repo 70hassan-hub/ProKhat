@@ -481,6 +481,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
 
     private fun touchEvent(e: MotionEvent): Boolean {
         val s = session ?: return true
+        if ((e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) && isPenOf(e, e.actionIndex)) vm.penSeen()
         // Edit Layout moves the bars: the canvas takes no touch (no colour picked, nothing painted)
         if (vm.editingLayout) return true
         if (penButton(e)) return true
@@ -510,7 +511,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             }
             // every sample as it arrives, not batched to the frame
             requestUnbufferedDispatch(e)
-            s.setTouchSettings(vm.touchSettings())
+            s.setTouchSettings(vm.touchSettings(mouse = kindOf(e, 0) == PointerKind.MOUSE))
             // with a panel open, the touch waits to be a tap or a drag
             s.setTouchPanelOpen(vm.panel != Panel.NONE)
             // Continue filling: each touch fills where it lands; slid, it changes the threshold
@@ -729,6 +730,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
 
     private fun hoverEvent(e: MotionEvent): Boolean {
         tellPointer(e, 0, "hovering")
+        if (isPenOf(e, 0)) vm.penSeen()
         if (penButton(e)) return true
         if (kindOf(e, 0) == PointerKind.MOUSE) return mouseHover(e)
         if (kindOf(e, 0) != PointerKind.STYLUS) return super.onHoverEvent(e)

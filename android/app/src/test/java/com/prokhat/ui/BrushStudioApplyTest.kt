@@ -42,7 +42,9 @@ class BrushStudioApplyTest {
 
     private fun show() {
         compose.setContent {
-            ArabicCalligraphyBrushStudioScreen(sets, applied.id, { sets = it }, { applied = it })
+            ArabicCalligraphyBrushStudioScreen(sets, applied.id, { sets = it }, { _, id ->
+                applied = sets.flatMap { it.brushes }.first { it.id == id }
+            })
         }
         compose.waitForIdle()
     }

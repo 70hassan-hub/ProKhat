@@ -324,6 +324,17 @@ pub(crate) fn colours_to(from: Profile, to: Profile) -> Option<[[f32; 3]; 3]> {
     (from.is_p3() != to.is_p3()).then(|| from.matrix_to(to))
 }
 
+/// Whether `gpu` can show on `surface` at all: its adapter supports it, with a format and a way to
+/// present.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(crate) fn shows_on(gpu: &Gpu, surface: &wgpu::Surface<'_>) -> bool {
+    if !gpu.adapter.is_surface_supported(surface) {
+        return false;
+    }
+    let caps = surface.get_capabilities(&gpu.adapter);
+    !caps.formats.is_empty() && !caps.present_modes.is_empty()
+}
+
 /// Configures the surface for `size`: a format that doesn't re-encode sRGB, the lowest-latency
 /// present mode on offer, one frame in flight, and (if `wide`) Display P3 where the screen takes
 /// it. A surface an sRGB interface is drawn on as it is (egui's) asks for no wide colour, or the

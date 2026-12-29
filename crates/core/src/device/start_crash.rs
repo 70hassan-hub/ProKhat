@@ -97,6 +97,15 @@ pub(super) fn start_from(dir: &Path, key: &str, order: &[wgpu::Backends], start:
     vulkan
 }
 
+/// Whether OpenGL ES, started from (`start`, of those in `order`) in the build `key`, is kept whatever
+/// fails on it: Vulkan's driver crashed the app in this very build, by the note in `dir` (perhaps with
+/// no trace for `driver_crashes` to count). Not where Vulkan was settled on, crashing less.
+pub(super) fn keeps_opengl(dir: &Path, key: &str, order: &[wgpu::Backends], start: usize) -> bool {
+    order.get(start) == Some(&wgpu::Backends::GL)
+        && noted_in(dir).as_deref() == Some(key)
+        && !driver_crashes::settled_on_vulkan(&std::fs::read_to_string(dir.join(RECORD)).unwrap_or_default())
+}
+
 /// Vulkan is being tried in the build `key`: the note in `dir`, if there is one, names it, so that
 /// a crash in this try keeps the rest of the build on OpenGL ES.
 pub(super) fn trying_vulkan(dir: &Path, key: &str) {
@@ -213,6 +222,38 @@ mod tests {
         assert_eq!(seen, starts.iter().map(|s| s.3).collect::<Vec<_>>());
         assert!(!dir.join(NOTE).exists(), "the crash forgiven once Vulkan drew");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A try of Vulkan that never finished, with no trace of the crash to count: OpenGL ES is kept
+    /// whatever fails on it for the rest of the build, not given up for Vulkan again; nor is Vulkan
+    /// where OpenGL ES's try never finished, or where Vulkan was settled on.
+    #[test]
+    fn opengl_es_is_kept_in_the_build_vulkan_crashed_in() {
+        let dir = folder("kept");
+        let (a, b) = (format!("100 {SYSTEM}"), format!("200 {SYSTEM}"));
+        let (key_a, key_b) = (key_of(&a, "aaaaaaaa1"), key_of(&b, "bbbbbbbb2"));
+        assert_eq!(start(&dir, 100, "aaaaaaaa1", SYSTEM, true), 0);
+        assert!(!keeps_opengl(&dir, &key_a, &TWO, 1), "nothing noted yet");
+        note_unfinished(&dir, &key_a, &TWO);
+        assert!(keeps_opengl(&dir, &key_a, &TWO, 1));
+        assert!(!keeps_opengl(&dir, &key_a, &TWO, 0) && !keeps_opengl(&dir, &key_b, &TWO, 1));
+        // the start after, drawing on OpenGL ES, and the ones after it
+        assert_eq!(start(&dir, 100, "aaaaaaaa1", SYSTEM, true), 1);
+        assert!(keeps_opengl(&dir, &key_a, &TWO, 1));
+        // settled on Vulkan: OpenGL ES crashes more
+        let settled =
+            "driver crashes: vulkan 1, gl 2, settled on vulkan, left vulkan yes, seen 9, by frames yes, system s";
+        std::fs::write(dir.join(RECORD), format!("0 trying\n{a}\n{settled}")).unwrap();
+        assert!(!keeps_opengl(&dir, &key_a, &TWO, 1));
+        // OpenGL ES's own try unfinished: not Vulkan's crash
+        let dir = folder("kept-gl");
+        note_in(&dir, &a, 1, Stage::Trying);
+        note_unfinished(&dir, &key_a, &TWO);
+        assert!(!keeps_opengl(&dir, &key_a, &TWO, 1));
+        procraft_gpu::vulkan_crashed(false);
+        for name in ["kept", "kept-gl"] {
+            std::fs::remove_dir_all(folder(name)).unwrap();
+        }
     }
 
     /// A system update (perhaps a new driver) is another build too; without a commit known, each

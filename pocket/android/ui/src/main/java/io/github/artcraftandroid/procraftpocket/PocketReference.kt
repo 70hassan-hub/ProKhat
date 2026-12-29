@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.localized
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
@@ -521,7 +522,8 @@ fun BoxWithConstraintsScope.ReferenceWindow(vm: PocketViewModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { w.importPicture(it) { vm.say(tr("Import"), tr("This picture can't be opened")) } }
     }
-    fun importImage() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun importImage() = pick.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context)
     val shown = w.shown
     val width = shown.width.dp
     val tall = w.tall.dp
