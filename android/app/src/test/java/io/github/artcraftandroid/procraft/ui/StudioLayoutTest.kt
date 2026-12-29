@@ -45,6 +45,17 @@ class StudioLayoutTest {
     }
 
     @Test
+    fun thePreviewCardHoldsItsPlaceWhereItsSettingsKeepHalfTheRoom() {
+        // the settings' room: a tablet upright (800 x 1280) under the pad beside the rail or the named pages, and on its side
+        assertTrue(previewStays(719.dp, 769.dp, sideBySide = false))
+        assertTrue(previewStays(470.dp, 769.dp, sideBySide = false))
+        assertTrue(previewStays(323.dp, 800.dp, sideBySide = true))
+        assertTrue(previewStays(323.dp, 600.dp, sideBySide = true))
+        // a phone on its side (780 x 360): it scrolls with them
+        assertFalse(previewStays(699.dp, 197.dp, sideBySide = false))
+    }
+
+    @Test
     fun aPhoneOnItsSideOrAHalfWindowTakesTheRailSoDoneStays() {
         // #318: on a phone held sideways the pad had about 80 across, and Done was squeezed to nothing
         for ((w, h) in listOf(640.dp to 360.dp, 732.dp to 412.dp, 780.dp to 360.dp, 850.dp to 400.dp, 915.dp to 412.dp, 960.dp to 600.dp)) {

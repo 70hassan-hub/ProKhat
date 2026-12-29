@@ -68,7 +68,7 @@ enum class HarakaScript(val labelEn: String, val labelAr: String) {
 }
 
 /** One mark: [d] is its outline as an SVG path about its middle, its longer side [UNIT] long. */
-class Haraka(val shape: HarakaShape, val script: HarakaScript, number: Int, private val d: String) {
+class Haraka(val shape: HarakaShape, val script: HarakaScript, number: Int, internal val d: String) {
     val id = "${shape.name}-${script.name}-$number".lowercase()
     val nameEn = "${shape.labelEn} · ${script.labelEn} $number"
     val nameAr = "${shape.labelAr} · ${script.labelAr} $number"

@@ -58,7 +58,12 @@ pub fn gpu_last_runs(runs: Vec<EndedRun>, system: String) {
     let Some((dir, build)) = record() else {
         return log::warn!("how the last runs ended came before the GPU record's folder: not looked at");
     };
+    let start = || read(&std::fs::read_to_string(dir.join(RECORD)).unwrap_or_default());
+    let before = start();
     update_in(&dir, &build, &crate::app_log::build_commit(), &ended(&runs), system.trim(), Gpu::backends);
+    if start() != before {
+        super::probe::start_moved();
+    }
     // and what the layers' textures may take, by the runs that ended for their memory
     crate::memory_ceiling::update_in(&dir, &runs);
 }
@@ -511,6 +516,11 @@ pub(super) fn vulkan_crashed(saved: &str) -> bool {
 /// settled on (under the system it is kept for).
 pub(super) fn settled_on_opengl(saved: &str) -> bool {
     after_build(saved).lines().find_map(Crashes::parse).is_some_and(|c| c.settled == Some(Driver::Gl))
+}
+
+/// Whether the record `saved` says both drivers crashed and Vulkan's, crashing less, was settled on.
+pub(super) fn settled_on_vulkan(saved: &str) -> bool {
+    after_build(saved).lines().find_map(Crashes::parse).is_some_and(|c| c.settled == Some(Driver::Vulkan))
 }
 
 /// Vulkan drew again after its driver's crash sent the app off it (see `start_crash`): the record

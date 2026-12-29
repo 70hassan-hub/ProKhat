@@ -7,7 +7,7 @@ use procraft_engine::profile::Profile;
 use procraft_gpu::{Gpu, wgpu};
 
 use crate::Shared;
-use crate::frame::{configure, configure_with, screen_profile};
+use crate::frame::{configure, configure_with, screen_profile, shows_on};
 use crate::frame_loop::Acquired;
 
 /// The window drawn into: Android's native window, or the iPad app's `CAMetalLayer`.
@@ -64,6 +64,9 @@ impl From<crate::frame_loop::Ended> for Ended {
             crate::frame_loop::Ended::Unshown => {
                 Ended::Failed(procraft_gpu::GpuError::Failed(crate::frame_loop::UNSHOWN.to_owned()))
             }
+            crate::frame_loop::Ended::Unconfigured => {
+                Ended::Failed(procraft_gpu::GpuError::Failed(crate::frame_loop::UNCONFIGURED.to_owned()))
+            }
         }
     }
 }
@@ -75,6 +78,9 @@ fn told(shared: &Shared, e: &procraft_gpu::GpuError) -> bool {
     false
 }
 
+/// How often a render thread waiting for the driver's probe looks whether its window is going.
+const PROBE_LOOK_EVERY: Duration = Duration::from_millis(50);
+
 /// Draws into `window` until the session stops, its device is lost, or its canvas can't be made on
 /// a backend that has another to try ([`Ended::Failed`]): on the session's device, or the app's, or
 /// one made for the window (`reopening`: after the session's was lost or refused its canvas, the
@@ -83,6 +89,13 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
     // the session's own device lost (perhaps while the app was away): a new one first
     if shared.lock().gpu.as_ref().is_some_and(Gpu::is_lost) {
         return Ended::Lost;
+    }
+    // the driver being tried in another process: this one goes by how that went (the window's stop
+    // looked for meanwhile, as the app's own thread waits for this one to end)
+    while crate::device::probe_under_way(PROBE_LOOK_EVERY) {
+        if shared.lock().stop {
+            return Ended::Stopped;
+        }
     }
     let own = shared.lock().gpu.as_ref().map(|g| g.instance.clone());
     // the app's device (waited for while it is being made), else one made for this window and
@@ -94,8 +107,12 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
         log::warn!("the GPU device was lost ({count} lost this run): making a new one");
         *kept = None;
     }
-    // where to make a device from, if there is none to draw with
-    let from = if own.is_none() && kept.is_none() { crate::device::first_backend() } else { 0 };
+    // where to make a device from, if there is none to draw with (or the app's can't show here)
+    let from = match (&own, kept.as_ref()) {
+        (Some(_), _) => 0,
+        (None, Some(_)) => crate::device::made_from(),
+        (None, None) => crate::device::first_backend(),
+    };
     // until the canvas first shows, a crash counts against the device's backend
     let mut showing = crate::device::Showing::begin();
     let mut instance = own
@@ -103,24 +120,28 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
         .or_else(|| kept.as_ref().map(|g| g.instance.clone()))
         .or_else(|| Gpu::instance_after(from))
         .unwrap_or_else(Gpu::instance);
-    // while a device is still to be made, a backend that can't make the window's surface gives way
-    // to the next (one whose driver can draw offscreen but not on a window would otherwise leave
-    // the canvas blank)
+    // unless the session holds a device already, a backend that can't make the window's surface, or
+    // whose device, made ahead with no window to ask about, can't show on it, gives way to the next
+    // (one whose driver can draw offscreen but not on a window would otherwise leave the canvas
+    // blank)
     let count = Gpu::backend_count().max(1);
-    let choosing = own.is_none() && kept.is_none();
     let mut tries = 0;
     let mut surface = loop {
-        match crate::window::create_surface(&instance, window) {
-            Ok(s) => break s,
-            Err(e) => {
-                let next =
-                    (choosing && tries + 1 < count).then(|| Gpu::instance_after((from + tries + 1) % count)).flatten();
-                let Some(next) = next else { return fail(shared, e) };
-                log::warn!("the window's surface: {e}; trying the next backend");
-                tries += 1;
-                instance = next;
-            }
+        let e = match crate::window::create_surface(&instance, window) {
+            Ok(s) if own.is_some() || kept.as_ref().is_none_or(|gpu| shows_on(gpu, &s)) => break s,
+            Ok(_) => "the GPU device made before can't show on the window".to_owned(),
+            Err(e) => e,
+        };
+        // (a window that is going shows nothing whatever the backend)
+        if shared.lock().stop {
+            return Ended::Stopped;
         }
+        let next = (own.is_none() && tries + 1 < count).then(|| Gpu::instance_after((from + tries + 1) % count));
+        let Some(next) = next.flatten() else { return fail(shared, e) };
+        log::warn!("the window's surface: {e}; trying the next backend");
+        *kept = None;
+        tries += 1;
+        instance = next;
     };
     let device = if own.is_some() {
         None
@@ -138,7 +159,7 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
             match Gpu::for_surface(instance.clone(), &surface) {
                 Ok(gpu) => {
                     crate::device::made_on(backend);
-                    showing = crate::device::Showing::begin();
+                    showing.again();
                     *kept = Some(gpu.clone());
                     break Some(gpu);
                 }

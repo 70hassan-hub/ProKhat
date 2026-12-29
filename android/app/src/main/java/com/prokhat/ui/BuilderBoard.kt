@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.*
 import android.view.MotionEvent
 import android.view.View
+import io.github.artcraftandroid.procraft.canvas.palmContact
+import io.github.artcraftandroid.procraft.canvas.pointerKindOf
+import io.github.artcraftandroid.procraft.core.PointerKind
 import kotlin.math.*
 
 internal enum class BuilderTool(val label: String) {
@@ -19,6 +22,10 @@ private const val SLOP = 4f
 internal class BuilderBoard(context: Context, private val w: Int, private val h: Int) : View(context) {
     var commit: (Design) -> Unit = {}
     var construct: (List<Float>) -> Unit = {}
+    /** Only the pen fills, and one finger moves the page. */
+    var stylusOnly = false
+    /** How long after the pen lifts a finger is taken for the hand that held it, in ms. */
+    var palmGuardMs = 0L
     private val density = resources.displayMetrics.density
     private var state: Design? = null
     private var tool = BuilderTool.MERGE
@@ -47,8 +54,11 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
     private var last: Vertex? = null
     private val sweep = linkedSetOf<Int>()
     private var previousSpan = 0f
-    private var previousX = 0f
-    private var previousY = 0f
+    private var previousX = Float.NaN
+    private var previousY = Float.NaN
+    /** Pointers that are the hand resting on the board: they do nothing until they lift. */
+    private val palms = mutableSetOf<Int>()
+    private var guardUntil = 0L
 
     fun display(d: Design, mode: BuilderTool, showGrid: Boolean) {
         if (d !== state || mode != tool) reset()
@@ -143,8 +153,13 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
         erase = false
         dragged = false
         activeId = -1
-        previousSpan = 0f
+        letGo()
         invalidate()
+    }
+    /** The next touch moves the page from where it is then, not from where the last one was. */
+    private fun letGo() {
+        previousSpan = 0f
+        previousX = Float.NaN
     }
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (activeId == -1) {
@@ -154,8 +169,12 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
         }
         return true
     }
-    private fun pen(e: MotionEvent, i: Int) = e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS ||
-        e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER
+    private fun pen(e: MotionEvent, i: Int) =
+        pointerKindOf(e,i).let { it == PointerKind.STYLUS || it == PointerKind.STYLUS_ERASER }
+    private fun finger(e: MotionEvent, i: Int) = pointerKindOf(e,i) == PointerKind.FINGER
+    private fun palm(e: MotionEvent, i: Int) =
+        palmContact(e.getToolType(i),pointerKindOf(e,i),e.getTouchMajor(i),resources.displayMetrics.xdpi)
+    private fun live(e: MotionEvent) = (0 until e.pointerCount).filter { e.getPointerId(it) !in palms }
 
     private fun begin(e: MotionEvent, i: Int) {
         val d = state ?: return
@@ -214,14 +233,15 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
         reset()
     }
 
-    private fun zoom(e: MotionEvent) {
+    /** Moves the page with pointer [i], or with [i] and [j] moves and zooms it. */
+    private fun carry(e: MotionEvent, i: Int, j: Int = i) {
         if (activeId != -1) reset()
-        val x = (e.getX(0)+e.getX(1))/2
-        val y = (e.getY(0)+e.getY(1))/2
-        val span = hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1))
-        if (previousSpan>1f && span>1f) {
+        val x = (e.getX(i)+e.getX(j))/2
+        val y = (e.getY(i)+e.getY(j))/2
+        val span = hypot(e.getX(i)-e.getX(j),e.getY(i)-e.getY(j))
+        if (!previousX.isNaN()) {
             val anchor = point(previousX,previousY)
-            zoom = (zoom*span/previousSpan).coerceIn(.5f,40f)
+            if (previousSpan>1f && span>1f) zoom = (zoom*span/previousSpan).coerceIn(.5f,40f)
             dx = (x-width/2f-(anchor.x-w/2f)*scale).coerceIn(-w*scale/2,w*scale/2)
             dy = (y-height/2f-(anchor.y-h/2f)*scale).coerceIn(-h*scale/2,h*scale/2)
         }
@@ -238,31 +258,55 @@ internal class BuilderBoard(context: Context, private val w: Int, private val h:
             MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.actionMasked==MotionEvent.ACTION_DOWN) {
                     modifierId=-1
+                    palms.clear()
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
-                if (tool == BuilderTool.MERGE && modifyBox().contains(e.getX(i),e.getY(i))) {
+                letGo()
+                val a = e.findPointerIndex(activeId)
+                val modify = tool == BuilderTool.MERGE && modifyBox().contains(e.getX(i),e.getY(i))
+                // with the pen down or just lifted, a finger is the hand that holds it
+                if (palm(e,i) || finger(e,i) && !modify && (e.eventTime<guardUntil || a>=0 && pen(e,a))) palms+=id
+                else if (modify) {
                     modifierId=id
                     if (activeId>=0) erase=true
-                } else if (pen(e,i) || e.pointerCount==1 || modifierId!=-1 && activeId<0) begin(e,i)
-                else if (e.pointerCount==2 && !pen(e,0) && modifierId<0) zoom(e)
+                } else if (pen(e,i)) {
+                    for (n in 0 until e.pointerCount) if (n!=i && e.getPointerId(n)!=modifierId) palms+=e.getPointerId(n)
+                    begin(e,i)
+                } else {
+                    val on = live(e)
+                    if (on.size==1 || modifierId!=-1 && activeId<0) {
+                        if (stylusOnly && finger(e,i)) { if (on.size==1) carry(e,i) } else begin(e,i)
+                    } else if (on.size==2 && modifierId<0) carry(e,on[0],on[1])
+                }
             }
             MotionEvent.ACTION_MOVE -> {
+                for (n in 0 until e.pointerCount) {
+                    val grown = e.getPointerId(n)
+                    if (grown !in palms && grown!=modifierId && palm(e,n)) {
+                        palms+=grown
+                        if (grown==activeId) reset() else letGo()
+                    }
+                }
                 val a=e.findPointerIndex(activeId)
-                if (e.pointerCount==2 && modifierId<0 && !pen(e,0) && !pen(e,1)) zoom(e)
+                val on=live(e)
+                if (on.size==2 && modifierId<0 && on.none { pen(e,it) }) carry(e,on[0],on[1])
+                else if (a<0 && stylusOnly && on.size==1 && modifierId<0 && finger(e,on[0])) carry(e,on[0])
                 else if (a>=0) {
                     for (j in 0 until e.historySize) move(point(e.getHistoricalX(a,j),e.getHistoricalY(a,j)))
                     move(point(e.getX(a),e.getY(a)))
                 }
             }
             MotionEvent.ACTION_POINTER_UP,MotionEvent.ACTION_UP -> {
-                previousSpan=0f
+                letGo()
+                palms-=id
+                if (pen(e,i)) guardUntil=e.eventTime+palmGuardMs
                 if (id==modifierId) modifierId=-1
                 if (id==activeId) {
                     if ((e.flags and 0x20) != 0) reset() // FLAG_CANCELED on pointer up
                     else { move(point(e.getX(i),e.getY(i))); finish() }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> {modifierId=-1;reset()}
+            MotionEvent.ACTION_CANCEL -> {modifierId=-1;palms.clear();reset()}
         }
         invalidate()
         return true

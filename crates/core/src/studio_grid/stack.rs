@@ -780,6 +780,23 @@ fn plates() -> &'static [Plate] {
     })
 }
 
+/// The studio's thinnest and widest pens (`LIVE_MOST` in qalam.rs, less its nib's margin). The app's
+/// `QALAM_PX` is the same.
+const QALAM_LEAST: f32 = 1.0;
+const QALAM_MOST: f32 = 300.0;
+
+// The most a guide draws, whatever the pen and the page: lattice lines each side of the middle, rows
+// of writing, and slants across a row. The app draws by the same.
+const LATTICE_LINES: f32 = 320.0;
+const GUIDE_ROWS: f32 = 64.0;
+const ROW_SLANTS: f32 = 200.0;
+
+/// `step`, or as many whole steps as keep the lines across `span` to `most`: what is left of a guide
+/// too fine to draw still falls on it.
+fn thinned(step: f32, span: f32, most: f32) -> f32 {
+    step * (span / (step * most)).ceil().max(1.0)
+}
+
 pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
     let tf = &layer.transform;
     let w = tf.width_px.max(1.0);
@@ -1207,7 +1224,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             repeat_rows,
             kursi_slope_deg,
         } => {
-            let s = nuqta_px.clamp(8.0, 140.0);
+            let s = nuqta_px.clamp(QALAM_LEAST, QALAM_MOST);
             let alpha_deg = placing_angle_deg.clamp(30.0, 75.0);
             let alpha = alpha_deg.to_radians();
             let (sin_a, cos_a) = alpha.sin_cos();
@@ -1230,8 +1247,10 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
 
             // 1. Diagonal Nuqta Diamond Lattice: two orthogonal families at angle -alpha and +(90 - alpha)
             if *show_diamond_lattice {
+                // one spacing for both families, or the diamonds would not be square
+                let cell = thinned(s, hw.hypot(hh), LATTICE_LINES);
                 let slope_a = -sin_a / cos_a.max(1e-4); // y = slope_a * x + c
-                let step_c_a = s / cos_a.max(1e-4);
+                let step_c_a = cell / cos_a.max(1e-4);
                 let max_ca = hh + hw * slope_a.abs();
                 let count_a = (max_ca / step_c_a).ceil() as i32;
                 for k in -count_a..=count_a {
@@ -1242,7 +1261,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                 }
 
                 let slope_b = cos_a / sin_a.max(1e-4); // perpendicular family
-                let step_c_b = s / sin_a.max(1e-4);
+                let step_c_b = cell / sin_a.max(1e-4);
                 let max_cb = hh + hw * slope_b.abs();
                 let count_b = (max_cb / step_c_b).ceil() as i32;
                 for k in -count_b..=count_b {
@@ -1257,10 +1276,11 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             let mut baselines = Vec::new();
             if *repeat_rows && band_pitch > 1.0 {
                 let first_base = -hh + alif_h + dot_h * 0.5;
+                let row = thinned(band_pitch, h, GUIDE_ROWS);
                 let mut y = first_base;
                 while y + desc_h <= hh + 0.5 {
                     baselines.push(y);
-                    y += band_pitch;
+                    y += row;
                 }
                 if baselines.is_empty() {
                     baselines.push((alif_h - desc_h) * 0.5);
@@ -1331,7 +1351,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
                     let band_bot = desc_bot_y.min(hh);
                     if band_bot > band_top + 2.0 {
                         let run = (band_bot - band_top) / tan_s;
-                        let pitch_x = (alif_h * 0.95).max(s * 3.0);
+                        let pitch_x = thinned((alif_h * 0.95).max(s * 3.0), w + run, ROW_SLANTS);
                         let mut anchor_x = hw;
                         while anchor_x >= -hw - run {
                             let x1 = anchor_x.clamp(-hw, hw);
@@ -1365,7 +1385,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             show_ratio_ruler,
             repeat_rows,
         } => {
-            let s_main = main_qalam_px.clamp(8.0, 140.0);
+            let s_main = main_qalam_px.clamp(QALAM_LEAST, QALAM_MOST);
             let ratio = harakat_qalam_ratio.clamp(0.25, 0.75);
             let s_harakat = s_main * ratio;
             let dot_h = s_main * SQRT_2;
@@ -1381,10 +1401,11 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
 
             let mut baselines = Vec::new();
             if *repeat_rows && band_pitch > 1.0 {
+                let row = thinned(band_pitch, h, GUIDE_ROWS);
                 let mut y = -hh + alif_h + up_h * 0.5;
                 while y + desc_h <= hh + 0.5 {
                     baselines.push(y);
-                    y += band_pitch;
+                    y += row;
                 }
                 if baselines.is_empty() {
                     baselines.push((alif_h - desc_h) * 0.5);
@@ -1395,7 +1416,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
 
             let slant_rad = fatha_slant_deg.clamp(25.0, 60.0).to_radians();
             let tan_slant = slant_rad.tan().max(0.2);
-            let slant_step_x = (s_main * 2.2).max(24.0);
+            let slant_step_x = thinned((s_main * 2.2).max(24.0), w, ROW_SLANTS);
 
             for base_y in baselines {
                 let alif_top_y = base_y - alif_h;
@@ -2317,6 +2338,57 @@ mod tests {
         assert!(svg.contains(r#"id="overlay-0-nuqta-test""#));
         assert!(svg.contains("<polyline"));
         assert!(svg.contains("<circle"));
+    }
+
+    fn nuqta(px: f32, rows: bool, kursi: f32) -> OverlayKind {
+        OverlayKind::NuqtaProportional {
+            nuqta_px: px, placing_angle_deg: 45., alif_nuqtas: 7, descender_nuqtas: 3,
+            line_gap_nuqtas: 2, show_diamond_lattice: true, show_script_lines: true,
+            show_alif_ruler: true, show_alif_circle: true, repeat_rows: rows, kursi_slope_deg: kursi,
+        }
+    }
+
+    #[test]
+    fn guides_follow_the_pen_over_its_whole_range() {
+        for px in [2., 7., 200., 300.] {
+            let g = generate_layer_geometry(&test_layer(4000., 4000., nuqta(px, false, 0.)));
+            assert!((g.circles[0].radius - 3.5 * px * SQRT_2).abs() < 0.2, "{px}: {}", g.circles[0].radius);
+        }
+        let harakat = OverlayKind::HarakatGuide {
+            main_qalam_px: 200., harakat_qalam_ratio: 0.5, alif_nuqtas: 3, descender_nuqtas: 1,
+            upper_band_nuqtas: 1., lower_band_nuqtas: 1., fatha_slant_deg: 38.,
+            show_upper_band: false, show_lower_band: false, show_slant_guides: false,
+            show_ratio_ruler: true, repeat_rows: false,
+        };
+        let g = generate_layer_geometry(&test_layer(4000., 4000., harakat));
+        let main = &g.polylines[0].points;
+        let side = (main[0].0 - main[1].0).hypot(main[0].1 - main[1].1);
+        assert!((side - 200.).abs() < 0.2, "{side}");
+    }
+
+    #[test]
+    fn a_fine_pen_on_a_big_page_draws_only_so_many_lines() {
+        for page in [4096., 16384.] {
+            let g = generate_layer_geometry(&test_layer(page, page, nuqta(1., true, 13.5)));
+            let count = g.lines().count() + g.polylines.len();
+            assert!((600..20_000).contains(&count), "{count} on {page}");
+            // what is left lies on the pen's own lattice
+            for l in g.primary_lines.iter().filter(|l| (l.y1 - l.y2).abs() > 1. && (l.x1 - l.x2).abs() > 1.) {
+                let slope = (l.y2 - l.y1) / (l.x2 - l.x1);
+                let off = (l.y1 - slope.signum() * l.x1) / SQRT_2;
+                assert!((off - off.round()).abs() < 0.05, "{off}");
+            }
+            let harakat = OverlayKind::HarakatGuide {
+                main_qalam_px: 1., harakat_qalam_ratio: 0.38, alif_nuqtas: 3, descender_nuqtas: 1,
+                upper_band_nuqtas: 4., lower_band_nuqtas: 4., fatha_slant_deg: 38.,
+                show_upper_band: true, show_lower_band: true, show_slant_guides: true,
+                show_ratio_ruler: true, repeat_rows: true,
+            };
+            let count = generate_layer_geometry(&test_layer(page, page, harakat)).lines().count();
+            assert!((100..30_000).contains(&count), "{count} on {page}");
+        }
+        // the pens in daily use keep every line
+        assert_eq!(thinned(24., 2600., LATTICE_LINES), 24.);
     }
 
     #[test]

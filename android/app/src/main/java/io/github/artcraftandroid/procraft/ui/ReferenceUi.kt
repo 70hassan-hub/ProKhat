@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -122,6 +123,7 @@ private fun glassOf(picture: ImageBitmap): ImageBitmap {
 private fun ReferenceWindowContent(vm: CanvasViewModel, w: CanvasViewModel.ReferenceWindow) {
     val density = LocalDensity.current
     val config = LocalConfiguration.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(w::importPicture) }
     val picture = w.shown
     val tall = TopBarHeight + picture.height + BottomBarHeight
@@ -184,7 +186,7 @@ private fun ReferenceWindowContent(vm: CanvasViewModel, w: CanvasViewModel.Refer
                         if (w.image == null && !w.readingPicture) {
                             Box(
                                 Modifier.width(180.dp).height(60.dp).clip(RoundedCornerShape(30.dp)).background(ImportFill)
-                                    .clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    .clickable { pick.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(tr("Import Image"), color = Muted, fontSize = 16.sp)
@@ -212,7 +214,7 @@ private fun ReferenceWindowContent(vm: CanvasViewModel, w: CanvasViewModel.Refer
                 Row(Modifier.align(Alignment.CenterEnd).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (w.mode == CanvasViewModel.ReferenceMode.IMAGE && w.image != null) {
                         Text(tr("Clear"), color = Pc.Accent, fontSize = 15.sp, modifier = Modifier.clickable { w.clear() }.padding(6.dp))
-                        Text(tr("Import"), color = Pc.Accent, fontSize = 15.sp, modifier = Modifier.clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.padding(6.dp))
+                        Text(tr("Import"), color = Pc.Accent, fontSize = 15.sp, modifier = Modifier.clickable { pick.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context) }.padding(6.dp))
                     }
                     // another window, while a plugin lets more be open
                     if (vm.referenceWindows.size < vm.referenceWindowsAllowed) {

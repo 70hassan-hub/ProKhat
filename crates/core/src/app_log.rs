@@ -314,6 +314,14 @@ fn shared_log(dir: &Path) -> String {
         None => "none".to_owned(),
     };
     let _ = writeln!(out, "GPU start record ({}): {record}", crate::device::RECORD);
+    // what is noted beside it, where something is: Vulkan's crash in a start's try, its lost devices,
+    // its GPUs' listing never finished (each with the build it was in)
+    for name in [crate::device::CRASH_RECORD, crate::device::LOST_RECORD, procraft_gpu::VULKAN_LISTING] {
+        if let Some(note) = read(name) {
+            let lines: Vec<&str> = note.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let _ = writeln!(out, "GPU note ({name}): {}", lines.join("; "));
+        }
+    }
     for (run, log) in [("this run", &now), ("the run before", &before)] {
         let _ = writeln!(out, "GPU, {run}: {}", log.as_deref().and_then(gpu_line).unwrap_or("not in its log"));
     }
@@ -1394,6 +1402,19 @@ mod tests {
                  \n===== The run before (procraft-previous.log) =====\n\
                  the run before\n[     20 ms INFO  procraft_gpu] GPU: Adreno 750 (Vulkan, driver 1.3), chosen in 3 ms\n"
             )
+        );
+        // what is noted beside the record is told with it
+        fs::write(dir.join(crate::device::CRASH_RECORD), "vulkan crashed starting\nabc123 brand/tablet:12").unwrap();
+        fs::write(dir.join(crate::device::LOST_RECORD), "vulkan lost\n100 brand/tablet:12").unwrap();
+        let noted = shared_log(&dir);
+        assert!(
+            noted.contains(&format!(
+                "is {backend})\n\
+                 GPU note (gpu-start-crash.txt): vulkan crashed starting; abc123 brand/tablet:12\n\
+                 GPU note (gpu-lost.txt): vulkan lost; 100 brand/tablet:12\n\
+                 GPU, this run:"
+            )),
+            "{noted}"
         );
         // nothing yet: said so
         let empty = folder("share-empty");

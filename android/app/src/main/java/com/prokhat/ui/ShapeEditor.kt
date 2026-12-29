@@ -2,6 +2,7 @@
 package com.prokhat.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,10 +25,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewModelScope
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.prokhatShapeMesh
+import io.github.artcraftandroid.procraft.launchOrTell
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -46,9 +52,10 @@ private fun Action(label: String, selected: Boolean = false, enabled: Boolean = 
 
 private data class Revision(val design: Design, val source: String, val gap: Float, val frame: Boolean)
 
+/** The builder. [start] is a mark's outline on the page, in closed rings, to open as a filled shape. */
 @Composable
 internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: List<StackOverlayLayer>,
-                         saved: List<StackPresetEntry>, close: () -> Unit) {
+                         saved: List<StackPresetEntry>, start: List<List<Vertex>>? = null, close: () -> Unit) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     val size=remember { vm.canvasSize() }
@@ -75,6 +82,7 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
     var board by remember { mutableStateOf<BuilderBoard?>(null) }
     var replace by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showDraft by remember { mutableStateOf(false) }
+    var draftUnsaved by remember { mutableStateOf(false) }
     val limitRaster=w.toLong()*h>33_554_432L
     fun commit(next: Revision) {
         val before=revision
@@ -130,25 +138,91 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
         if (d!=null && (d.nodesEdited || d.extra.isNotEmpty() || d.layers.any { it.cells.isNotEmpty() })) replace=block
         else block()
     }
+    /** [base] with a mark's [rings] over it, or the mark alone. Null if that is too dense. */
+    suspend fun withMark(base: Revision?, rings: List<List<Vertex>>): Revision? = withContext(Dispatchers.Default) {
+        val old=base?.design?.mesh
+        val lines=old?.edges.orEmpty().map { e ->
+            val a=old!!.points[e[0]]
+            val b=old.points[e[1]]
+            listOf(a.x,a.y,b.x,b.y)
+        }
+        val input=JSONObject().put("stack",JSONObject(emptyStack)).put("lines",JSONArray(lines))
+            .put("marks",JSONArray(rings.map { ring -> ring.map { listOf(it.x,it.y) } })).toString()
+        // no gap closed: it would blunt the fine edges of the pen
+        val data=JSONObject(prokhatShapeMesh(input,w.toUInt(),h.toUInt(),0f) ?: return@withContext null)
+        val mesh=BuilderMesh.read(data)
+        val at=data.optJSONArray("at") ?: return@withContext null
+        val mark=data.getJSONArray("mark")
+        val design=(base?.design ?: Design(BuilderMesh(emptyList(),emptyList(),emptyList()),emptyList())).withMark(mesh,
+            List(at.length()) { at.getJSONArray(it).let { p -> Vertex(p.getDouble(0).toFloat(),p.getDouble(1).toFloat()) } },
+            List(mark.length()) { mark.getBoolean(it) },ink)
+        base?.copy(design=design) ?: Revision(design,emptyStack,.75f,false)
+    }
+    suspend fun addMark(rings: List<List<Vertex>>) {
+        val base=revision
+        if (base!=null && base.design.layers.size>=32) {
+            message="This design has 32 shapes, the most it can hold · في هذا التصميم 32 شكلاً، وهو الحد الأقصى"
+            return
+        }
+        val next=withMark(base,rings)
+        if (next==null) {
+            message="The mark is too dense here. Make its guide smaller · العلامة كثيفة هنا. صغّر دليلها"
+            return
+        }
+        // alone, it has a blank page to be undone to
+        if (base==null) revision=Revision(Design(BuilderMesh(emptyList(),emptyList(),emptyList()),listOf(ShapeLayer(ink))),emptyStack,.75f,false)
+        commit(next)
+    }
     fun loadDraft() {
         task {
             val draft=withContext(Dispatchers.IO) { files.load() }
             val r=Revision(draft.design,draft.source,draft.gap,draft.frame)
             revision=r
-            savedRevision=r
-            if (r.source!=initial && guides.isNotEmpty()) message="Reopened your draft. Choose Canvas grids to start from the current overlays."
+            savedRevision=if (draft.unsaved) null else r
+            if (start!=null) addMark(start)
+            else if (r.source!=initial && guides.isNotEmpty()) message="Reopened your draft. Choose Canvas grids to start from the current overlays."
         }
     }
-    LaunchedEffect(Unit) {
-        if (withContext(Dispatchers.IO) { files.exists() }) showDraft=true
+    fun startNew() {
+        if (start!=null) task { addMark(start) }
         else if (guides.isEmpty()) catalog=true
         else rebuild(initial)
     }
+    LaunchedEffect(Unit) {
+        val (found,unsaved)=withContext(Dispatchers.IO) { files.exists() to files.unsaved() }
+        if (found) { draftUnsaved=unsaved;showDraft=true } else startNew()
+    }
+    fun unsaved() = revision!=savedRevision && revision?.design?.let { d ->
+        d.nodesEdited || d.extra.isNotEmpty() || d.layers.any { it.cells.isNotEmpty() } || savedRevision!=null
+    }==true
+    /** Keeps what isn't saved, in case the app ends before it is. False if it couldn't. */
+    suspend fun autosave(): Boolean {
+        val r=revision ?: return true
+        val same=r==savedRevision
+        if (!same && !unsaved()) return true
+        return withContext(Dispatchers.IO) {
+            // undone to the draft, nothing is left to keep
+            runCatching { if (same) files.settle(r.design) else files.autosave(r.design,r.source,r.gap,r.frame) }.isSuccess
+        }
+    }
+    LaunchedEffect(revision) {
+        delay(1500)
+        if (!autosave()) message="Autosave failed. Save the draft · تعذّر الحفظ التلقائي. احفظ المسودة"
+    }
+    // on the view model's own scope: this one ends with the editor
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.viewModelScope.launch { autosave() } }
+    DisposableEffect(Unit) { onDispose { vm.viewModelScope.launch { autosave() } } }
+    /** Closes without keeping what isn't saved. */
+    fun leave() {
+        val d=revision?.design ?: return close()
+        task {
+            withContext(Dispatchers.IO) { files.settle(d) }
+            close()
+        }
+    }
     fun requestClose() {
         if (!busy) {
-            if (revision!=savedRevision && revision?.design?.let { d ->
-                    d.nodesEdited || d.extra.isNotEmpty() || d.layers.any { it.cells.isNotEmpty() } || savedRevision!=null
-                }==true) confirmExit=true else close()
+            if (unsaved()) confirmExit=true else leave()
         }
     }
     fun save(place: Boolean = false, exit: Boolean = false) {
@@ -166,19 +240,36 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                     return@task
                 }
                 vm.refresh()
+                // else transform would take only what is selected of it
+                if (vm.hasSelection) vm.clearSelection()
+                vm.toggleTransform()
                 close()
             } else if (exit) close()
         }
     }
 
     fun write(kind: String, uri: android.net.Uri?) {
-        val d=revision?.design ?: return
         if (uri==null) return
-        task {
-            withContext(Dispatchers.IO) {
-                requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use { files.export(kind,d,it) }
+        scope.launch {
+            // while busy, a task is let go of: this one has a file waiting for it
+            snapshotFlow { busy }.first { !it }
+            task {
+                val now=revision?.design
+                withContext(Dispatchers.IO) {
+                    // the app ended behind the picker, and the design is as it was kept before it
+                    val d=now ?: files.load().design
+                    requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use { files.export(kind,d,it) }
+                }
+                message="$kind exported without construction lines"
             }
-            message="$kind exported without construction lines"
+        }
+    }
+    fun pick(kind: String, file: ActivityResultLauncher<String>) {
+        exports=false
+        task {
+            // the system may end the app while its picker is in front
+            autosave()
+            file.launchOrTell("ProKhat-shapes.${kind.lowercase()}",ctx)
         }
     }
     val svg=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml")) { write("SVG",it) }
@@ -219,6 +310,8 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                                 factory={ context -> BuilderBoard(context,w,h).also { board=it } },
                                 update={ view ->
                                     view.display(d,tool,showGrid)
+                                    view.stylusOnly=vm.studioPrefs.stylusOnly()
+                                    view.palmGuardMs=vm.studioPrefs.palmRejectionMs
                                     view.commit={ change(it) }
                                     view.construct={ line ->
                                         if (construction) rebuild(r.source,d.extra+listOf(line),r.gap,r.frame,true)
@@ -313,6 +406,7 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                             tool==BuilderTool.NODE -> "Drag a shared node to reshape adjoining cells. Undo to revert."
                             tool.ordinal>=BuilderTool.LINE.ordinal -> "Drag a guide. Choose Merge when the grid is ready."
                             !construction -> "Drag to fill. Hold Modify to subtract. Add a shape layer for another color."
+                            vm.studioPrefs.stylusOnly() -> "Draw guides before filling. The pen fills, a finger moves the page · القلم يملأ والإصبع يحرّك الصفحة"
                             else -> "Pinch to zoom. Draw guides before filling. Tap a region or drag across several."
                         }
                     },Modifier.padding(start=12.dp,end=12.dp,bottom=8.dp),style=MaterialTheme.typography.labelMedium,
@@ -328,11 +422,12 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
         }
         if (showDraft) AlertDialog(onDismissRequest={showDraft=false;close()},
             title={Text("Shape Builder · منشئ الأشكال")},
-            text={Text("There is an editable draft for this artwork. A new design replaces it only when you save or place a layer.")},
+            text={Text(if (draftUnsaved) "Your last design here was not saved. Open it to go on; a new design replaces it · تصميمك الأخير هنا لم يُحفظ. افتحه للمتابعة، فالتصميم الجديد يحل محله."
+                else "There is an editable draft for this artwork. A new design replaces it only when you save or place a layer.")},
             confirmButton={TextButton(onClick={showDraft=false;loadDraft()}) { Text("Open draft") }},
             dismissButton={TextButton(onClick={
                 showDraft=false
-                if (guides.isEmpty()) catalog=true else rebuild(initial)
+                startNew()
             }) { Text("Start new") }})
         if (replace!=null) AlertDialog(onDismissRequest={replace=null},title={Text("Start a new construction?")},
             text={Text("The current design stays in Undo until you close this editor. Saving a new draft replaces the previous one.")},
@@ -341,12 +436,12 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
         if (confirmExit) AlertDialog(onDismissRequest={confirmExit=false},title={Text("Keep your edits?")},
             text={Text("Saving keeps an editable draft here. Place layer adds a transparent copy to the painting.")},
             confirmButton={TextButton(enabled=files.canSave,onClick={confirmExit=false;save(exit=true)}) { Text("Save and close") }},
-            dismissButton={TextButton(onClick={confirmExit=false;close()}) { Text("Discard edits") }})
+            dismissButton={TextButton(onClick={confirmExit=false;leave()}) { Text("Discard edits") }})
         if (exports) AlertDialog(onDismissRequest={exports=false},title={Text("Export visible shapes")},
             text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Action("SVG · editable paths") { exports=false;svg.launch("ProKhat-shapes.svg") }
-                Action("PDF · vector page") { exports=false;pdf.launch("ProKhat-shapes.pdf") }
-                Action("PNG · transparent",enabled=!limitRaster) { exports=false;png.launch("ProKhat-shapes.png") }
+                Action("SVG · editable paths") { pick("SVG",svg) }
+                Action("PDF · vector page") { pick("PDF",pdf) }
+                Action("PNG · transparent",enabled=!limitRaster) { pick("PNG",png) }
             }},confirmButton={TextButton(onClick={exports=false}) { Text("Close") }})
     }
 }

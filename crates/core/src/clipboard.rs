@@ -298,6 +298,55 @@ impl CanvasSession {
         self.add_picture(premultiplied(image), true, private, None)
     }
 
+    /// A new layer above the current one, called `name`, holding `image` (straight RGBA8) as it is
+    /// with its top left at (`x`, `y`); returns its id. Always a layer of its own, clear of any
+    /// locked or hidden group and with nothing else picked, so that it shows and can be transformed
+    /// alone. None if there is no room, or `image` isn't wholly on the canvas.
+    pub fn insert_shape(&self, image: ThumbnailImage, x: i32, y: i32, name: String) -> Option<u64> {
+        let right = x.checked_add_unsigned(image.width)?;
+        let bottom = y.checked_add_unsigned(image.height)?;
+        let rect = IRect::new(x, y, right, bottom);
+        let canvas = {
+            let st = self.shared.lock();
+            IRect::from_size(st.doc.width(), st.doc.height())
+        };
+        if rect.is_empty()
+            || rect.intersect(canvas) != rect
+            || image.rgba.len() != image.width as usize * image.height as usize * 4
+        {
+            return None;
+        }
+        let id = self.change(crate::message!("Imported Image"), |d| {
+            d.has_room(1).then(|| {
+                d.clear_picks();
+                // above the outermost group that would hide it or keep it from changing
+                let mut at = d.group_of(d.current());
+                let mut shut = None;
+                for _ in 0..d.layers().len() {
+                    let Some(g) = at else { break };
+                    if d.layer(g).is_some_and(|l| l.locked || !l.visible) {
+                        shut = Some(g);
+                    }
+                    at = d.group_of(g);
+                }
+                if let Some(g) = shut {
+                    d.set_current(g);
+                }
+                let id = d.add_layer();
+                d.rename(id, &name);
+                id.0
+            })
+        })?;
+        let mut guard = self.shared.lock();
+        let st = &mut *guard;
+        if let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) {
+            canvas.upload_layer_part(gpu, LayerId(id), rect, &premultiplied(image).rgba).ok()?;
+        }
+        st.revision += 1;
+        self.shared.frame(st);
+        Some(id)
+    }
+
     /// The current mask holding `image` (from another app, straight RGBA8), centred and scaled
     /// down to fit, if a plugin says to and it can; whether it does.
     pub fn paste_picture_into_mask(&self, image: ThumbnailImage) -> bool {

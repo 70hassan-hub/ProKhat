@@ -204,4 +204,16 @@ internal data class Design(val mesh: BuilderMesh, val layers: List<ShapeLayer>, 
             it.removeAt(active)
         },active = active-1)
     }
+
+    /**
+     * On [next], the arrangement of this design's own edges with a mark's among them: a cell the mark
+     * cut keeps its colour in all its pieces, and the mark is a layer above, filled where [mark] says.
+     * [at] is a point in each face. Its nodes count as edited, for no construction would make it again.
+     */
+    fun withMark(next: BuilderMesh, at: List<Vertex>, mark: List<Boolean>, ink: Int): Design {
+        val from = at.map { mesh.hit(it) }
+        val kept = layers.map { l -> l.copy(cells = from.indices.filter { from[it] in l.cells }.toSet()) }
+        return copy(mesh = next, layers = kept + ShapeLayer(ink,mark.indices.filter { mark[it] }.toSet()),
+            active = kept.size, nodesEdited = true)
+    }
 }

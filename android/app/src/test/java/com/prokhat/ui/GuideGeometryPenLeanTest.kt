@@ -1,5 +1,7 @@
 package com.prokhat.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
@@ -33,6 +35,37 @@ class GuideGeometryPenLeanTest {
         assertEquals(64f, syncStackToActiveQalam(listOf(guide), 64f).single().nuqtaPx)
         val byHand = guide.copy(syncToActiveQalam = false)
         assertEquals(30f, syncStackToActiveQalam(listOf(byHand), 64f).single().nuqtaPx)
+    }
+
+    @Test fun guidesFollowThePenOverItsWholeRange() {
+        val guides = listOf(GridOverlayType.NUQTA_PROPORTIONAL, GridOverlayType.HARAKAT_GUIDE).map(::defaultLayerFor)
+        for (px in listOf(2f, 7f, 200f, 300f)) {
+            val (nuqta, harakat) = syncStackToActiveQalam(guides, px)
+            assertEquals(px, nuqta.nuqtaPx)
+            assertEquals(px, harakat.harakatMainQalamPx)
+        }
+    }
+
+    @Test fun aGuideTooFineToDrawKeepsWholeSteps() {
+        assertEquals(24f, thinned(24f, 2600f, 320f))
+        for (span in listOf(4096f, 16384f)) {
+            val step = thinned(1.5f, span, 320f)
+            assertTrue(span / step <= 320f)
+            assertEquals(0f, step % 1.5f, 0.001f)
+        }
+    }
+
+    @Test fun linesAreSeenOnEveryPaper() {
+        fun contrast(a: Color, b: Color) =
+            (maxOf(a.luminance(), b.luminance()) + .05f) / (minOf(a.luminance(), b.luminance()) + .05f)
+        val papers = builtInAharPaperPresets().map { it.color } + Color.White + Color.Black + Color(0xFF808080)
+        for (type in GridOverlayType.entries) for (paper in papers) {
+            val line = defaultLayerFor(type).lineColor
+            assertTrue("$type on $paper", contrast(seenOn(line, paper), paper) >= 1.5f)
+        }
+        // a colour that is seen stays as it was chosen
+        val plate = defaultLayerFor(GridOverlayType.CONSTRUCTION_PLATE).lineColor
+        for (paper in builtInAharPaperPresets()) assertEquals(plate, seenOn(plate, paper.color))
     }
 
     @Test fun aLatticeLineByACornerIsWhole() {

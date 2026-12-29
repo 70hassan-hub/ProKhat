@@ -135,10 +135,25 @@ pub(crate) enum Ended {
     /// [`procraft_gpu::Canvas::check_display`]): the render thread shows it on OpenGL ES instead,
     /// as where Vulkan couldn't make the canvas (see `device::lost::canvas_failed`).
     Unshown,
+    /// The window's surface couldn't be configured, again and again, and no frame has shown on it
+    /// (see [`UNCONFIGURED_MOST`]): shown on OpenGL ES instead, the same way, or the app is told.
+    Unconfigured,
 }
 
 /// What the run is told where the canvas's display drew nothing (see [`Ended::Unshown`]).
 pub(crate) const UNSHOWN: &str = "the canvas's display drew nothing on this GPU";
+
+/// What the run is told where the window's surface couldn't be configured (see
+/// [`Ended::Unconfigured`]).
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(crate) const UNCONFIGURED: &str = "the window couldn't be set up for this GPU";
+
+/// How long a window that has shown no frame is asked again while its surface can't be configured,
+/// before that is taken for the GPU's failing: a GPU busy as an artwork opens refuses for a moment
+/// (see `frame::configure_with`), one that can't draw on the window for good, and the canvas stayed
+/// blank with nothing said. And how many times at the least, the app perhaps away meanwhile.
+const UNCONFIGURED_MOST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+const UNCONFIGURED_TRIES: u32 = 10;
 
 /// Whether the frame loop ends for the canvas in `st` drawing nothing on its device (see
 /// [`Ended::Unshown`]): its display's check found it so, and the run can still go to OpenGL ES
@@ -162,6 +177,8 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
     let started = Instant::now();
     // asks in a row that gave no image (or no configured surface)
     let mut failures = 0u32;
+    // since when, and how many times in a row, the surface couldn't be configured
+    let mut unconfigured: Option<(Instant, u32)> = None;
     // the size the surface was configured again at for an image that said it would do better: a
     // window whose images keep saying so (one turned from its natural way on some systems) isn't
     // configured again every frame
@@ -302,9 +319,21 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             wide = wants_wide;
         }
         let Some((format, profile)) = configured else {
+            let (since, tries) = unconfigured.get_or_insert_with(|| (Instant::now(), 0));
+            *tries += 1;
+            // (a canvas that has shown frames, on this window or one before, is asked for good: what
+            // is on it is still there)
+            if last_present.is_none()
+                && *tries >= UNCONFIGURED_TRIES
+                && since.elapsed() >= UNCONFIGURED_MOST
+                && shared.lock().frames == 0
+            {
+                return Ended::Unconfigured;
+            }
             retry(shared, &mut failures);
             continue;
         };
+        unconfigured = None;
         // wait for the next image before looking at the input, so the frame shows the latest
         let image = match screen.acquire() {
             Acquired::Ready(image) => image,
@@ -537,8 +566,7 @@ pub(crate) mod holds {
 
 #[cfg(test)]
 mod tests {
-    use super::slow_frame_line;
-    use std::time::Duration;
+    use super::*;
 
     /// A slow frame's line says how much of its hold went on waiting for the GPU (a tablet's GPU
     /// fallen seconds behind held frames 2 to 5 s while their own work was small), and nothing of
@@ -557,6 +585,73 @@ mod tests {
             slow_frame_line(ms(300), ms(900)),
             "a frame held the canvas 300 ms (300 ms of it waiting for the GPU)"
         );
+    }
+
+    /// A window whose surface can't be configured, `shows` frames of it drawn before that.
+    struct Refusing {
+        texture: wgpu::Texture,
+        shows: u32,
+    }
+
+    impl Screen for Refusing {
+        type Image = wgpu::Texture;
+
+        fn configure(&mut self, _: &Gpu, _: (u32, u32), _: bool) -> Option<(wgpu::TextureFormat, Profile)> {
+            (self.shows > 0).then_some((wgpu::TextureFormat::Rgba8Unorm, Profile::Srgb))
+        }
+
+        fn acquire(&mut self) -> Acquired<wgpu::Texture> {
+            Acquired::Ready(self.texture.clone())
+        }
+
+        fn view(&self, image: &wgpu::Texture) -> wgpu::TextureView {
+            image.create_view(&wgpu::TextureViewDescriptor::default())
+        }
+
+        fn present(&mut self, _: wgpu::Texture) {
+            self.shows -= 1;
+        }
+    }
+
+    /// A window that can never be configured ends the loop with that, after a while, for the canvas
+    /// to go to another backend or the app to be told; one that showed a frame before is asked on.
+    #[test]
+    fn a_window_that_cant_be_configured_ends_the_loop_unless_it_showed_a_frame() {
+        for shows in [0, 1] {
+            let s = crate::CanvasSession::new(32, 32);
+            if !s.prepare_offscreen() {
+                return eprintln!("skipped: no GPU");
+            }
+            let gpu = s.shared.lock().gpu.clone().unwrap();
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("window"),
+                size: wgpu::Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            {
+                let mut st = s.shared.lock();
+                (st.window_size, st.reconfigure, st.needs_frame) = ((32, 32), true, true);
+            }
+            let shared = std::sync::Arc::clone(&s.shared);
+            let ended = std::thread::spawn(move || {
+                let asks = std::sync::Arc::clone(&shared);
+                // (each frame shown asks for the surface to be configured again, and for another frame)
+                super::draw_loop(&shared, &mut Refusing { texture, shows }, || {
+                    let mut st = asks.lock();
+                    (st.reconfigure, st.needs_frame) = (true, true);
+                })
+            });
+            std::thread::sleep(UNCONFIGURED_MOST + Duration::from_secs(1));
+            assert_eq!(ended.is_finished(), shows == 0, "{shows} frames shown");
+            s.shared.lock().stop = true;
+            s.shared.wake.notify_all();
+            assert_eq!(ended.join().unwrap(), if shows == 0 { Ended::Unconfigured } else { Ended::Stopped });
+        }
     }
 
     /// Each wait on the GPU counts for the thread that waits: two looks around a frame tell how

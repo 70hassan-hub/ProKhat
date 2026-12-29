@@ -578,18 +578,58 @@ struct VulkanGpu {
 
 /// The GPUs Vulkan sees, asked once (it lists them, making no device); none where it can't.
 fn vulkan_gpus() -> &'static [VulkanGpu] {
-    static SEEN: OnceLock<Vec<VulkanGpu>> = OnceLock::new();
+    vulkan_listed().unwrap_or_default()
+}
+
+/// [`vulkan_gpus`]; None where listing them crashed the app earlier in this build (see
+/// [`listed_in`]).
+fn vulkan_listed() -> Option<&'static [VulkanGpu]> {
+    static SEEN: OnceLock<Option<Vec<VulkanGpu>>> = OnceLock::new();
     SEEN.get_or_init(|| {
-        let seen: Vec<VulkanGpu> = std::panic::catch_unwind(|| Gpu::adapters(wgpu::Backends::VULKAN))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| VulkanGpu { name: a.name, driver: a.driver_info })
-            .collect();
+        let seen = listed_in(kept::folder(), || {
+            std::panic::catch_unwind(|| Gpu::adapters(wgpu::Backends::VULKAN)).unwrap_or_default()
+        });
+        let Some(seen) = seen else {
+            log::warn!("listing Vulkan's GPUs never finished in an earlier start (the app crashed): OpenGL ES alone");
+            return None;
+        };
+        let seen: Vec<VulkanGpu> =
+            seen.into_iter().map(|a| VulkanGpu { name: a.name, driver: a.driver_info }).collect();
         if let Some(g) = seen.iter().find(|g| crashes_on_vulkan(&g.name)) {
             log::info!("{}: its Vulkan driver is known to crash, so OpenGL ES first", g.name);
         }
-        seen
+        Some(seen)
     })
+    .as_deref()
+}
+
+/// The file in the app's own folder that says Vulkan's GPUs are being listed, and in which build
+/// (see [`listed_in`]).
+pub const VULKAN_LISTING: &str = "gpu-listing.txt";
+
+/// What `list` finds, a mark left in `folder` (the app's own, and its build; none, none left) until
+/// it returns: a driver that crashes the app only listing its GPUs, before a backend is tried and
+/// said to be, would crash every start. None, without listing, where the mark of this build is still
+/// there. Another build's (the app or the system updated since) is listed again.
+fn listed_in<T>(folder: Option<(std::path::PathBuf, String)>, list: impl FnOnce() -> T) -> Option<T> {
+    let Some((dir, build)) = folder else { return Some(list()) };
+    let mark = dir.join(VULKAN_LISTING);
+    if std::fs::read_to_string(&mark).is_ok_and(|marked| marked == build) {
+        return None;
+    }
+    if let Err(e) = std::fs::write(&mark, &build) {
+        log::warn!("marking the listing of Vulkan's GPUs: {e}");
+    }
+    let seen = list();
+    let _ = std::fs::remove_file(&mark);
+    Some(seen)
+}
+
+/// Whether a GPU of these `limits` can hold what a canvas is drawn from at all. An Android
+/// emulator's Vulkan said a buffer may take 0 bytes: its device was made, minutes went on its
+/// pipelines, and then the first canvas failed. Any real GPU allows hundreds of MB.
+fn holds_buffers(limits: &wgpu::Limits) -> bool {
+    limits.max_buffer_size >= 1 << 20
 }
 
 /// The names of the GPUs Vulkan sees (see [`vulkan_gpus`]).
@@ -708,6 +748,10 @@ impl Gpu {
             return vec![chosen];
         }
         if cfg!(target_os = "android") {
+            // (a Vulkan driver that crashes only listing its GPUs isn't gone near)
+            if vulkan_listed().is_none() {
+                return vec![wgpu::Backends::GL];
+            }
             android_backends(&vulkan_gpu_names())
         } else if cfg!(all(windows, target_arch = "aarch64")) {
             vec![wgpu::Backends::DX12, wgpu::Backends::VULKAN, wgpu::Backends::GL]
@@ -950,6 +994,9 @@ impl Gpu {
             one_line(&info.driver_info),
             chosen.elapsed().as_millis()
         );
+        if !holds_buffers(&adapter.limits()) {
+            return Err(GpuError::Device(format!("{} ({:?}) allows no buffer to draw with", info.name, info.backend)));
+        }
         let made = std::time::Instant::now();
         if keeps_textures_uncompressed(&info.name, info.backend) {
             UNCOMPRESSED.store(true, Ordering::Relaxed);
@@ -1470,6 +1517,39 @@ mod tests {
         }
         // Vulkan seeing no GPU at all: Vulkan first still (it fails soft, and OpenGL ES follows)
         assert_eq!(android_backends(&[]), [Backends::VULKAN, Backends::GL]);
+    }
+
+    /// An emulator's Vulkan that allows no buffer is passed over; the least WebGPU asks for isn't.
+    #[test]
+    fn a_gpu_that_allows_no_buffer_is_passed_over() {
+        let limits = |max_buffer_size| wgpu::Limits { max_buffer_size, ..wgpu::Limits::downlevel_webgl2_defaults() };
+        assert!(!super::holds_buffers(&limits(0)));
+        assert!(super::holds_buffers(&wgpu::Limits::downlevel_webgl2_defaults()));
+        assert!(super::holds_buffers(&wgpu::Limits::default()));
+    }
+
+    /// A listing that never came back (its driver crashed the app) isn't made again in that build;
+    /// one that did leaves nothing, and another build lists again.
+    #[test]
+    fn a_listing_that_crashed_is_not_made_again_in_the_build() {
+        use super::{VULKAN_LISTING, listed_in};
+        let dir = std::env::temp_dir().join(format!("procraft-gpu-listing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = dir.join(VULKAN_LISTING);
+        let _ = std::fs::remove_file(&mark);
+        let of = |build: &str| Some((dir.clone(), build.to_owned()));
+        // the mark is there while it lists, naming the build
+        let seen = listed_in(of("100 a"), || std::fs::read_to_string(&mark).unwrap());
+        assert_eq!(seen.as_deref(), Some("100 a"));
+        assert!(!mark.exists());
+        // left there (a crash, here a panic)
+        assert!(std::panic::catch_unwind(|| listed_in(of("100 a"), || -> u8 { panic!("the driver") })).is_err());
+        assert_eq!(listed_in(of("100 a"), || 1), None);
+        assert_eq!(listed_in(of("100 a"), || 1), None, "for the rest of the build");
+        assert_eq!(listed_in(of("200 a"), || 1), Some(1), "another build");
+        assert!(!mark.exists());
+        assert_eq!(listed_in(None, || 1), Some(1), "no folder of the app's");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The Mali drivers that lose the app's Vulkan device as a canvas opens, by the GPU and driver

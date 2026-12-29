@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -219,7 +220,7 @@ fun CanvasInfo(vm: CanvasViewModel) {
         Row(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             // Cancel, with Import before it on the colour profile page
             Row(Modifier.height(43.dp).clip(CircleShape).background(CapsuleFill).border(1.dp, CapsuleEdge, CircleShape), verticalAlignment = Alignment.CenterVertically) {
-                if (page == 3) CapsuleText(tr("Import")) { importer.launch(arrayOf("*/*")) }
+                if (page == 3) CapsuleText(tr("Import")) { importer.launchOrTell(arrayOf("*/*"), context) }
                 CapsuleText(tr("Cancel")) { close() }
             }
             Spacer(Modifier.width(13.dp))
@@ -230,7 +231,7 @@ fun CanvasInfo(vm: CanvasViewModel) {
         Column(Modifier.padding(start = if (wide) WideContentStart else 105.dp, end = if (wide) WideContentEnd else 24.dp, top = 100.dp).kineticVerticalScroll(rememberScrollState())) {
             when (page) {
                 0 -> {
-                    AboutCard(photo, author, { author = it.take(256) }, { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, signature)
+                    AboutCard(photo, author, { author = it.take(256) }, { pick.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context) }, signature)
                     Spacer(Modifier.height(21.dp))
                     val created = info?.createdMs?.toLong()?.takeIf { it > 0 } ?: dir?.let { File(it, "artwork.json").lastModified() }?.takeIf { it > 0 }
                     val modified = dir?.let { File(it, "artwork.json").lastModified() }?.takeIf { it > 0 } ?: created

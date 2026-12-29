@@ -41,11 +41,31 @@ internal fun paintLayer(c: Canvas, w: Int, h: Int, layer: ShapeLayer, path: Path
 
 internal class BuilderFiles(val w: Int, val h: Int, folder: File?) {
     private val file = folder?.let { AtomicFile(File(it, "prokhat-shapes-${w}x$h.json")) }
+    /** Work not saved by hand, apart from the draft so that one stays as it was left. */
+    private val auto = folder?.let { AtomicFile(File(it, "prokhat-shapes-${w}x$h-auto.json")) }
+    /** The design last saved, placed or let go of: one told late to autosave it leaves nothing behind. */
+    private var settled: Design? = null
     val canSave get() = file != null
-    fun exists() = file?.baseFile?.isFile == true || file?.let { File(it.baseFile.path+".bak").exists() } == true
+    private fun AtomicFile?.there() = this != null && (baseFile.isFile || File(baseFile.path+".bak").exists())
+    fun exists() = file.there() || auto.there()
+    fun unsaved() = auto.there()
 
-    fun save(d: Design, source: String, gap: Float, frame: Boolean) {
-        val target = requireNotNull(file)
+    @Synchronized fun save(d: Design, source: String, gap: Float, frame: Boolean) {
+        write(requireNotNull(file),d,source,gap,frame)
+        settle(d)
+    }
+
+    @Synchronized fun autosave(d: Design, source: String, gap: Float, frame: Boolean) {
+        if (d !== settled && auto != null) write(auto,d,source,gap,frame)
+    }
+
+    /** [d] needs no keeping any more: it was saved or let go of. */
+    @Synchronized fun settle(d: Design) {
+        settled = d
+        auto?.delete()
+    }
+
+    private fun write(target: AtomicFile, d: Design, source: String, gap: Float, frame: Boolean) {
         val data = JSONObject().put("format",1).put("source",source).put("gap",gap.toDouble()).put("frame",frame)
             .put("active",d.active).put("nodes",d.nodesEdited).put("extra",JSONArray(d.extra))
             .put("mesh",d.mesh.encode()).put("layers",JSONArray().apply {
@@ -63,9 +83,13 @@ internal class BuilderFiles(val w: Int, val h: Int, folder: File?) {
         }
     }
 
-    data class Draft(val design: Design, val source: String, val gap: Float, val frame: Boolean)
+    data class Draft(val design: Design, val source: String, val gap: Float, val frame: Boolean, val unsaved: Boolean)
+    /** The work not saved by hand if there is any, else the draft (or if that work can't be read). */
     fun load(): Draft {
-        val store = requireNotNull(file)
+        if (auto.there()) runCatching { read(requireNotNull(auto),true) }.onSuccess { return it }
+        return read(requireNotNull(file),false)
+    }
+    private fun read(store: AtomicFile, unsaved: Boolean): Draft {
         require(store.baseFile.length() <= 24*1024*1024)
         val data = JSONObject(store.readFully().toString(Charsets.UTF_8))
         require(data.getInt("format") == 1)
@@ -84,7 +108,7 @@ internal class BuilderFiles(val w: Int, val h: Int, folder: File?) {
         val extra = List(extras.length()) { n -> List(5) { extras.getJSONArray(n).getDouble(it).toFloat() } }
         val active = data.getInt("active").also { require(it in layers.indices) }
         return Draft(Design(mesh,layers,active,extra,data.getBoolean("nodes")),
-            data.getString("source"),data.getDouble("gap").toFloat(),data.getBoolean("frame"))
+            data.getString("source"),data.getDouble("gap").toFloat(),data.getBoolean("frame"),unsaved)
     }
 
     private fun render(canvas: Canvas,d: Design) {

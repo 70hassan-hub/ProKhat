@@ -232,6 +232,12 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- the graphics driver tried apart from the app: one that crashes closes nothing shown -->
+        <service
+            android:name=".GpuProbeService"
+            android:exported="false"
+            android:process=":gpuprobe" />
+
         <!-- the home screen's Recent artwork widget -->
         <receiver
             android:name=".gallery.RecentArtworkWidget"

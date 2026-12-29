@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.localized
 import io.github.artcraftandroid.procraft.tr
 import android.content.Context
@@ -324,7 +325,7 @@ fun CustomCanvasPage(vm: PocketViewModel) {
             horizontalArrangement = Arrangement.spacedBy(cancelX - importX - InfoSize.CancelWidth), verticalAlignment = Alignment.CenterVertically,
         ) {
             if (tab == 1) {
-                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { importer.launch(arrayOf("*/*")) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { importer.launchOrTell(arrayOf("*/*"), context) }, contentAlignment = Alignment.Center) {
                     Icon(PcIcons.TabImport, tr("Import"), Modifier.size(24.dp), tint = if (c.light) Color.Black else k.ink)
                 }
             }

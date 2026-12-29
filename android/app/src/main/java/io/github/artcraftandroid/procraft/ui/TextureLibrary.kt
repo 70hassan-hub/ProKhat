@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -102,6 +103,7 @@ private fun TextureLibrary(vm: CanvasViewModel, key: String, onClose: () -> Unit
     }
     val free = control.own.indexOfFirst { pluginFileName(vm, it) == null }
     var deleting by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && free >= 0) {
             vm.pickPluginTexture(control.key, control.own[free], -1 - free, uri)
@@ -152,7 +154,7 @@ private fun TextureLibrary(vm: CanvasViewModel, key: String, onClose: () -> Unit
                                 detectTapGestures(
                                     onTap = {
                                         when (val value = tile.value) {
-                                            null -> picker.launch(arrayOf("image/*"))
+                                            null -> picker.launchOrTell(arrayOf("image/*"), context)
                                             else -> {
                                                 vm.setPluginTexture(control.key, value)
                                                 onClose()

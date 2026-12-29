@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -279,7 +280,7 @@ fun SourceEditor(session: CanvasSession, kind: SourceKind, close: (Boolean) -> U
         } else {
             Row(Modifier.offset(16.dp, below).width(side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, act) in listOf<Pair<String, () -> Unit>>(
-                    tr("Import a photo") to { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    tr("Import a photo") to { photos.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context); Unit },
                     tr("Source Library") to { library = true },
                     tr("Invert") to { working = invertGrey(working) },
                 )) {

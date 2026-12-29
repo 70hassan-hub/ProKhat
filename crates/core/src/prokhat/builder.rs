@@ -19,6 +19,12 @@ struct Request {
     extra: Vec<[f64; 5]>,
     #[serde(default)]
     frame: bool,
+    /// The edges of a mesh made before, to keep under the marks.
+    #[serde(default)]
+    lines: Vec<[f64; 4]>,
+    /// Outlines to fill: closed rings, one inside another cutting a hole.
+    #[serde(default)]
+    marks: Vec<Vec<P>>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +32,11 @@ struct Mesh {
     points: Vec<P>,
     edges: Vec<Edge>,
     faces: Vec<Vec<Ring>>,
+    /// With marks, a point well inside each face, and whether the marks cover it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    at: Vec<P>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mark: Vec<bool>,
 }
 
 fn sub(a: P, b: P) -> P { [a[0]-b[0], a[1]-b[1]] }
@@ -79,10 +90,10 @@ impl Sheet {
 }
 
 pub(super) fn build(json:&str, width:u32, height:u32, gap:f32) -> Option<String> {
-    if json.len()>1_048_576 || !(1..=32768).contains(&width) || !(1..=32768).contains(&height)
+    if json.len()>4*1_048_576 || !(1..=32768).contains(&width) || !(1..=32768).contains(&height)
         || !gap.is_finite() {return None;}
     let req:Request = serde_json::from_str(json).ok()?;
-    if req.stack.layers.len()>64 || req.extra.len()>256 {return None;}
+    if req.stack.layers.len()>64 || req.extra.len()>256 || req.lines.len()>LIMIT {return None;}
     let mut s = Sheet {w:width.into(), h:height.into(), segments:vec![]};
     if req.frame { s.rect([0.,0.],[s.w,s.h]); }
     for layer in req.stack.layers.iter().filter(|l| l.visible) {
@@ -113,7 +124,27 @@ pub(super) fn build(json:&str, width:u32, height:u32, gap:f32) -> Option<String>
             _ => return None,
         }
     }
-    let mesh = arrange(s.segments, f64::from(gap.clamp(0.,6.)).max(0.005))?;
+    let far = |p:&P| p.iter().any(|n| n.abs()>65536.);
+    for [x,y,u,v] in req.lines {
+        if far(&[x,y]) || far(&[u,v]) {return None;}
+        s.line([x,y],[u,v]);
+    }
+    for ring in &req.marks {
+        if ring.len()<3 || ring.iter().any(far) {return None;}
+        for p in ring.windows(2) {s.line(p[0],p[1]);}
+        s.line(ring[ring.len()-1],ring[0]);
+    }
+    let mut mesh = arrange(s.segments, f64::from(gap.clamp(0.,6.)).max(0.005))?;
+    if !req.marks.is_empty() {
+        let size:usize = req.marks.iter().map(Vec::len).sum();
+        if size*mesh.faces.len()>200_000_000 {return None;}
+        mesh.at = mesh.faces.iter().map(|f| middle(f,&mesh.points)).collect();
+        mesh.mark = mesh.at.iter().map(|&[x,y]| {
+            let mut xs=vec![];
+            for ring in &req.marks {crossings(y,ring,&mut xs);}
+            xs.iter().filter(|&&v| v>x).count()%2==1
+        }).collect();
+    }
     serde_json::to_string(&mesh).ok()
 }
 
@@ -244,7 +275,8 @@ fn arrange(mut lines:Vec<[P;2]>, tol:f64) -> Option<Mesh> {
             if inside(sample,&face[0],&points) {face.push(hole);break;}
         }
     }
-    Some(Mesh {points,edges,faces:bounded.into_iter().map(|(_,f)|f).collect()})
+    Some(Mesh {points,edges,faces:bounded.into_iter().map(|(_,f)|f).collect(),
+        at:vec![],mark:vec![]})
 }
 
 fn inside([x,y]:P,ring:&[usize],points:&[P])->bool {
@@ -256,6 +288,34 @@ fn inside([x,y]:P,ring:&[usize],points:&[P])->bool {
         a=b;
     }
     hit
+}
+
+// Where a horizontal line at y meets a closed ring.
+fn crossings(y:f64,ring:&[P],xs:&mut Vec<f64>) {
+    let mut a=ring[ring.len()-1];
+    for &b in ring {
+        if (a[1]>y)!=(b[1]>y) {xs.push((b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0]);}
+        a=b;
+    }
+}
+
+// The middle of the widest stretch inside a face: clear of its edges, which welding may have moved.
+fn middle(face:&[Ring],points:&[P])->P {
+    let rings:Vec<Vec<P>>=face.iter().map(|r|r.iter().map(|&i|points[i]).collect()).collect();
+    let top=rings[0].iter().fold(f64::INFINITY,|m,p|m.min(p[1]));
+    let bottom=rings[0].iter().fold(f64::NEG_INFINITY,|m,p|m.max(p[1]));
+    let mut best=(0.,rings[0][0]);
+    let mut xs=vec![];
+    for row in 0..7 {
+        let y=top+(bottom-top)*(f64::from(row)+0.5)/7.;
+        xs.clear();
+        for ring in &rings {crossings(y,ring,&mut xs);}
+        xs.sort_unstable_by(f64::total_cmp);
+        for v in xs.chunks_exact(2) {
+            if v[1]-v[0]>best.0 {best=(v[1]-v[0],[(v[0]+v[1])/2.,y]);}
+        }
+    }
+    best.1
 }
 
 #[cfg(test)]
@@ -325,5 +385,57 @@ mod tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&data).unwrap()["faces"].as_array().unwrap().len(),256);
         assert!(build(&json,0,20,1.).is_none());
         assert!(build("{}",100,100,1.).is_none());
+    }
+
+    fn read(json:serde_json::Value) -> (Vec<Vec<Ring>>,Vec<P>,Vec<P>,Vec<bool>) {
+        let data=build(&json.to_string(),200,200,0.).unwrap();
+        let v:serde_json::Value=serde_json::from_str(&data).unwrap();
+        let get=|k:&str|v[k].clone();
+        (serde_json::from_value(get("faces")).unwrap(),serde_json::from_value(get("points")).unwrap(),
+            serde_json::from_value(get("at")).unwrap(),serde_json::from_value(get("mark")).unwrap())
+    }
+    fn holds(face:&[Ring],points:&[P],p:P)->bool {
+        face.iter().filter(|r|inside(p,r,points)).count()%2==1
+    }
+
+    #[test]
+    fn a_mark_is_filled_and_its_hole_is_open() {
+        let (faces,points,at,mark)=read(serde_json::json!({"stack":{"layers":[]},"marks":[
+            [[20,20],[120,20],[120,120],[20,120]],[[50,50],[50,90],[90,90],[90,50]]]}));
+        assert_eq!(faces.len(),2);
+        for (f,&p) in faces.iter().zip(&at) {assert!(holds(f,&points,p));}
+        let ring=faces.iter().position(|f|f.len()==2).unwrap();
+        assert!(mark[ring] && !mark[1-ring]);
+    }
+
+    #[test]
+    fn a_mark_splits_the_cells_under_it() {
+        // two cells side by side, a mark across the second one's right edge
+        let lines=[[0,0,50,0],[50,0,100,0],[100,0,100,50],[100,50,50,50],[50,50,0,50],[0,50,0,0],[50,0,50,50]];
+        let (faces,points,at,mark)=read(serde_json::json!({"stack":{"layers":[]},"lines":lines,
+            "marks":[[[80,10],[120,10],[120,40],[80,40]]]}));
+        assert_eq!(faces.len(),4);
+        for (f,&p) in faces.iter().zip(&at) {assert!(holds(f,&points,p));}
+        let cell=|x:f64|at.iter().filter(|p|p[0]>x && p[0]<x+50. && p[1]<50.).count();
+        assert_eq!((cell(0.),cell(50.),cell(100.)),(1,2,1));
+        for (p,m) in at.iter().zip(mark) {
+            assert_eq!(m,p[0]>80. && p[1]>10. && p[1]<40.,"{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_mark_of_many_points_and_what_is_refused() {
+        let ring=|n:usize|(0..n).map(|i|{
+            let t=i as f64/n as f64*TAU;
+            [100.+80.*t.cos(),100.+40.*t.sin()]
+        }).collect::<Vec<P>>();
+        let (faces,_,_,mark)=read(serde_json::json!({"stack":{"layers":[]},"marks":[ring(2000)]}));
+        assert_eq!((faces.len(),mark),(1,vec![true]));
+        let ask=|json:serde_json::Value|build(&json.to_string(),200,200,0.);
+        assert!(ask(serde_json::json!({"stack":{"layers":[]},"marks":[[]]})).is_none());
+        assert!(ask(serde_json::json!({"stack":{"layers":[]},"marks":[ring(LIMIT+10)]})).is_none());
+        // without marks the answer is as it was
+        let plain=ask(serde_json::json!({"stack":{"layers":[]},"extra":[[2,10,10,90,90]]})).unwrap();
+        assert!(!plain.contains("\"at\"") && !plain.contains("\"mark\""));
     }
 }

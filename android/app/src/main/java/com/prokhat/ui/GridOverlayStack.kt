@@ -4,15 +4,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,9 +29,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,6 +48,20 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val STACK_PHI = 1.618034f
+
+/** The studio's thinnest to its widest pen. stack.rs keeps the same, and the limits below. */
+internal val QALAM_PX = 1f..300f
+
+// The most a guide draws, whatever the pen and the page: lattice lines each side of the middle, rows
+// of writing, and slants across a row.
+private const val LATTICE_LINES = 320f
+private const val GUIDE_ROWS = 64f
+private const val ROW_SLANTS = 200f
+
+/** [step], or as many whole steps as keep the lines across [span] to [most]: what is left of a guide
+ *  too fine to draw still falls on it. As thinned in stack.rs. */
+internal fun thinned(step: Float, span: Float, most: Float): Float =
+    step * ceil(span / (step * most)).coerceAtLeast(1f)
 
 enum class GridOverlayType(val title: String, val badge: String) {
     CONSTRUCTION_PLATE("Construction plate", "EPS"),
@@ -283,11 +303,11 @@ fun syncStackToActiveQalam(
     if (!layer.syncToActiveQalam) return@map layer
     when (layer.type) {
         GridOverlayType.NUQTA_PROPORTIONAL -> layer.copy(
-            nuqtaPx = activeQalamSizePx.coerceIn(10f, 120f),
+            nuqtaPx = activeQalamSizePx.coerceIn(QALAM_PX),
             nuqtaAlifCount = scriptAlifNuqtas ?: layer.nuqtaAlifCount
         )
         GridOverlayType.HARAKAT_GUIDE -> layer.copy(
-            harakatMainQalamPx = activeQalamSizePx.coerceIn(10f, 120f),
+            harakatMainQalamPx = activeQalamSizePx.coerceIn(QALAM_PX),
             harakatAlifCount = scriptAlifNuqtas ?: layer.harakatAlifCount,
             harakatQalamRatio = harakatRatio ?: layer.harakatQalamRatio
         )
@@ -544,8 +564,20 @@ private fun colorToRgbaJson(color: Color): JSONArray {
     }
 }
 
+private val IVORY = Color(0xFFF6EBD6)
+private val INK = Color(0xFF111318)
+
+/** [line] where it can be told from the [paper], else ivory or ink, whichever can. */
+internal fun seenOn(line: Color, paper: Color): Color {
+    fun contrast(c: Color): Float {
+        val (a, b) = c.luminance() + 0.05f to paper.luminance() + 0.05f
+        return maxOf(a, b) / minOf(a, b)
+    }
+    return if (contrast(line) >= 1.5f) line else listOf(IVORY, INK).maxBy(::contrast)
+}
+
 /**
- * Renders EVERY visible overlay layer in the stack in z-order.
+ * Renders EVERY visible overlay layer in the stack in z-order, its lines seen on [paper].
  * If the currently selected layer is unlocked, pan/pinch/rotate moves only that layer.
  * When all layers are locked (or selected is locked), touches pass straight through to the canvas.
  */
@@ -553,7 +585,9 @@ private fun colorToRgbaJson(color: Color): JSONArray {
 fun MultiGridCanvasOverlay(
     layers: List<StackOverlayLayer>,
     selectedLayerId: String?,
+    paper: Color,
     onUpdateLayer: (StackOverlayLayer) -> Unit,
+    onLetGo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (layers.none { it.visible }) return
@@ -576,17 +610,22 @@ fun MultiGridCanvasOverlay(
                     )
                 )
             }
+        }.pointerInput(activeEditable.id) {
+            awaitEachGesture {
+                do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed })
+                onLetGo()
+            }
         }
     } else {
         modifier
     }
 
+    val shown = remember(layers, paper) {
+        layers.filter { it.visible }.map { it.copy(lineColor = seenOn(it.lineColor, paper)) }
+    }
     val plates = if (layers.any { it.type == GridOverlayType.CONSTRUCTION_PLATE }) rememberPlates() else emptyMap()
     Canvas(modifier = interactiveMod.fillMaxSize()) {
-        for (layer in layers) {
-            if (!layer.visible) continue
-            drawOverlayLayer(layer, plates[layer.plateId])
-        }
+        for (layer in shown) drawOverlayLayer(layer, plates[layer.plateId])
     }
 }
 
@@ -859,7 +898,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
             }
 
             GridOverlayType.NUQTA_PROPORTIONAL -> {
-                val s = layer.nuqtaPx.coerceIn(8f, 140f)
+                val s = layer.nuqtaPx.coerceIn(QALAM_PX)
                 val alphaDeg = layer.nuqtaPlacingAngleDeg.coerceIn(30f, 75f)
                 val alphaRad = Math.toRadians(alphaDeg.toDouble()).toFloat()
                 val sinA = sin(alphaRad)
@@ -877,8 +916,10 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
 
                 // 1. Diagonal Nuqta Diamond Lattice
                 if (layer.nuqtaDiamondLattice) {
+                    // one spacing for both families, or the diamonds would not be square
+                    val cell = thinned(s, sqrt(hw * hw + hh * hh), LATTICE_LINES)
                     val slopeA = -sinA / cosA.coerceAtLeast(1e-4f)
-                    val stepCA = s / cosA.coerceAtLeast(1e-4f)
+                    val stepCA = cell / cosA.coerceAtLeast(1e-4f)
                     val countA = ceil((hh + hw * kotlin.math.abs(slopeA)) / stepCA).toInt()
                     for (k in -countA..countA) {
                         clipIsoLine(slopeA, k * stepCA, hw, hh)?.let { (a, b) ->
@@ -887,7 +928,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                     }
 
                     val slopeB = cosA / sinA.coerceAtLeast(1e-4f)
-                    val stepCB = s / sinA.coerceAtLeast(1e-4f)
+                    val stepCB = cell / sinA.coerceAtLeast(1e-4f)
                     val countB = ceil((hh + hw * kotlin.math.abs(slopeB)) / stepCB).toInt()
                     for (k in -countB..countB) {
                         clipIsoLine(slopeB, k * stepCB, hw, hh)?.let { (a, b) ->
@@ -899,10 +940,11 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                 // Compute writing baseline positions
                 val baselines = ArrayList<Float>()
                 if (layer.nuqtaRepeatRows && bandPitch > 1f) {
+                    val row = thinned(bandPitch, h, GUIDE_ROWS)
                     var y = -hh + alifH + dotH * 0.5f
                     while (y + descH <= hh + 0.5f) {
                         baselines.add(y)
-                        y += bandPitch
+                        y += row
                     }
                     if (baselines.isEmpty()) baselines.add((alifH - descH) * 0.5f)
                 } else {
@@ -975,7 +1017,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
                         val bandBot = descBotY.coerceAtMost(hh)
                         if (bandBot > bandTop + 2f) {
                             val run = (bandBot - bandTop) / tanS
-                            val pitchX = (alifH * 0.95f).coerceAtLeast(s * 3f)
+                            val pitchX = thinned((alifH * 0.95f).coerceAtLeast(s * 3f), w + run, ROW_SLANTS)
                             val kursiDash = PathEffect.dashPathEffect(floatArrayOf(7f, 6f), 0f)
                             var anchorX = hw
                             while (anchorX >= -hw - run) {
@@ -1003,7 +1045,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
             }
 
             GridOverlayType.HARAKAT_GUIDE -> {
-                val sMain = layer.harakatMainQalamPx.coerceIn(8f, 140f)
+                val sMain = layer.harakatMainQalamPx.coerceIn(QALAM_PX)
                 val ratio = layer.harakatQalamRatio.coerceIn(0.25f, 0.75f)
                 val sHar = sMain * ratio
                 val sqrt2 = sqrt(2f)
@@ -1020,10 +1062,11 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
 
                 val baselines = ArrayList<Float>()
                 if (layer.harakatRepeatRows && bandPitch > 1f) {
+                    val row = thinned(bandPitch, h, GUIDE_ROWS)
                     var y = -hh + alifH + upH * 0.5f
                     while (y + descH <= hh + 0.5f) {
                         baselines.add(y)
-                        y += bandPitch
+                        y += row
                     }
                     if (baselines.isEmpty()) baselines.add((alifH - descH) * 0.5f)
                 } else {
@@ -1032,7 +1075,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
 
                 val slantRad = Math.toRadians(layer.harakatFathaSlantDeg.coerceIn(25f, 60f).toDouble()).toFloat()
                 val tanSlant = (sin(slantRad) / cos(slantRad)).coerceAtLeast(0.2f)
-                val slantStepX = (sMain * 2.2f).coerceAtLeast(24f)
+                val slantStepX = thinned((sMain * 2.2f).coerceAtLeast(24f), w, ROW_SLANTS)
                 val sin45 = sqrt(0.5f)
 
                 for (baseY in baselines) {
@@ -1224,18 +1267,26 @@ fun GridOverlayStackPanel(
     onLayersChange: (List<StackOverlayLayer>) -> Unit,
     onSelectLayer: (String?) -> Unit,
     onSavePreset: (String, List<StackOverlayLayer>) -> Unit,
+    onDeletePreset: (StackPresetEntry) -> Unit,
     onExportStackSvg: () -> Unit,
     onBuildShapes: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    /** What is being dragged: its changes are one step for Undo. None once let go. */
+    onHold: (Any?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var browsing by remember { mutableStateOf(false) }
-    if (browsing) GridCatalog(customPresets, layers.size, { browsing = false }) { preset, replace ->
+    if (browsing) GridCatalog(customPresets, layers.size, { browsing = false }, onDeletePreset) { preset, replace ->
         val next = preset.layers.map { it.copy(id = UUID.randomUUID().toString().take(8)) }
         onLayersChange(if (replace) next else layers + next)
         onSelectLayer(next.firstOrNull()?.id)
         browsing = false
     }
-    var presetNameInput by remember { mutableStateOf("") }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    if (naming) SaveGridsDialog(customPresets.map { it.name }, { naming = false }) { onSavePreset(it, layers) }
     val selected = layers.firstOrNull { it.id == selectedLayerId } ?: layers.firstOrNull()
     val swatches = listOf(
         Color(0xFFF6EBD6), // Warm Ivory
@@ -1246,6 +1297,14 @@ fun GridOverlayStackPanel(
 
     fun updateLayer(updated: StackOverlayLayer) {
         onLayersChange(layers.map { if (it.id == updated.id) updated else it })
+    }
+
+    @Composable
+    fun LabeledSlider(
+        label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueLabel: String, onChange: (Float) -> Unit
+    ) = StackSlider(label, value, range, valueLabel, { onHold(null) }) {
+        onHold(selected?.id to label)
+        onChange(it)
     }
 
     Surface(
@@ -1286,6 +1345,10 @@ fun GridOverlayStackPanel(
                 }
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = canUndo, onClick = onUndo) { Text("Undo · تراجع") }
+                TextButton(enabled = canRedo, onClick = onRedo) { Text("Redo · إعادة") }
+            }
             Button(onClick = { browsing = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Grid presets  ·  مكتبة الشبكات")
             }
@@ -1325,7 +1388,11 @@ fun GridOverlayStackPanel(
                                         fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                     Text(
-                                        text = "${layer.type.badge} • ${if (layer.locked) "Locked" else "Drag/Pinch"}",
+                                        text = "${layer.type.badge} • ${when {
+                                            layer.locked -> "Locked"
+                                            layer.id == selectedLayerId -> "Drag/Pinch"
+                                            else -> "Unlocked, tap to move"
+                                        }}",
                                         color = Color(0xFF8C94A6),
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -1337,7 +1404,11 @@ fun GridOverlayStackPanel(
                                     ) { Text(if (layer.visible) "Hide" else "Show") }
 
                                     TextButton(
-                                        onClick = { updateLayer(layer.copy(locked = !layer.locked)) },
+                                        onClick = {
+                                            // only the selected layer moves
+                                            if (layer.locked) onSelectLayer(layer.id)
+                                            updateLayer(layer.copy(locked = !layer.locked))
+                                        },
                                         contentPadding = PaddingValues(horizontal = 6.dp)
                                     ) { Text(if (layer.locked) "Unlock" else "Lock") }
 
@@ -1480,7 +1551,7 @@ fun GridOverlayStackPanel(
                                 )
                             }
                         }
-                        LabeledSlider("Nuqta Size (Qalam Width)", cur.nuqtaPx, 10f..120f, "${cur.nuqtaPx.roundToInt()} px") {
+                        LabeledSlider("Nuqta Size (Qalam Width)", cur.nuqtaPx, QALAM_PX, "${cur.nuqtaPx.roundToInt()} px") {
                             updateLayer(cur.copy(nuqtaPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Diamond Placing Angle (α)", cur.nuqtaPlacingAngleDeg, 30f..75f, "${cur.nuqtaPlacingAngleDeg.roundToInt()}°") {
@@ -1540,7 +1611,7 @@ fun GridOverlayStackPanel(
                                 )
                             }
                         }
-                        LabeledSlider("Main Qalam Width", cur.harakatMainQalamPx, 10f..120f, "${cur.harakatMainQalamPx.roundToInt()} px") {
+                        LabeledSlider("Main Qalam Width", cur.harakatMainQalamPx, QALAM_PX, "${cur.harakatMainQalamPx.roundToInt()} px") {
                             updateLayer(cur.copy(harakatMainQalamPx = it, syncToActiveQalam = false))
                         }
                         LabeledSlider("Harakat Qalam Ratio", cur.harakatQalamRatio, 0.25f..0.75f, "${(cur.harakatQalamRatio * 100).roundToInt()}% (${(cur.harakatMainQalamPx * cur.harakatQalamRatio).roundToInt()} px)") {
@@ -1629,39 +1700,62 @@ fun GridOverlayStackPanel(
             }
 
             HorizontalDivider(color = Color(0xFF2B303C))
-            Text("Save to My grids  ·  شبكاتي", color = Color.White, fontWeight = FontWeight.Medium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = presetNameInput,
-                    onValueChange = { presetNameInput = it },
-                    placeholder = { Text("Save stack preset...") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                FilledTonalButton(
-                    onClick = {
-                        val trimmed = presetNameInput.trim()
-                        if (trimmed.isNotEmpty() && layers.isNotEmpty()) {
-                            onSavePreset(trimmed, layers)
-                            presetNameInput = ""
-                        }
-                    }
-                ) { Text("Save") }
+            FilledTonalButton(onClick = { naming = true }, enabled = layers.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text("Save to My grids  ·  حفظ في شبكاتي")
             }
         }
     }
 }
 
+/** Asks what to call the stack, and again before a name already [taken] replaces those grids. */
 @Composable
-private fun LabeledSlider(
+private fun SaveGridsDialog(taken: List<String>, close: () -> Unit, save: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    val wanted = name.trim()
+    val replaces = asked == wanted
+    fun done() {
+        if (wanted.isEmpty()) return
+        if (wanted in taken && !replaces) asked = wanted else {
+            save(wanted)
+            close()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Save to My grids · حفظ في شبكاتي") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name · الاسم") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { done() })
+                )
+                if (replaces) {
+                    Text("“$wanted” is already in My grids. Replace it?")
+                    Text("«$wanted» محفوظة في شبكاتي من قبل. هل تريد استبدالها؟")
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = wanted.isNotEmpty(), onClick = ::done) {
+                Text(if (replaces) "Replace · استبدال" else "Save · حفظ")
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel · إلغاء") } }
+    )
+}
+
+@Composable
+private fun StackSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     valueLabel: String,
+    onLetGo: () -> Unit,
     onChange: (Float) -> Unit
 ) {
     Column {
@@ -1672,7 +1766,7 @@ private fun LabeledSlider(
             Text(label, color = Color(0xFFD5DAE5))
             Text(valueLabel, color = Color(0xFF9AA2B4))
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value, onValueChange = onChange, valueRange = range, onValueChangeFinished = onLetGo)
     }
 }
 

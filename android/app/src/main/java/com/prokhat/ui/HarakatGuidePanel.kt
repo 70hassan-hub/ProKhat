@@ -3,6 +3,7 @@ package com.prokhat.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import java.util.UUID
@@ -47,19 +50,37 @@ data class PlacedHarakatGhost(
     val locked: Boolean = false
 )
 
+/**
+ * The guides over the page, which is laid out in canvas pixels. With [onSelectGhost] a tap on one
+ * selects it, or within [tapReach] of one, which is in canvas pixels too and so follows the zoom.
+ */
 @Composable
 fun HarakatCanvasGhostOverlay(
     ghosts: List<PlacedHarakatGhost>,
     selectedGhostId: String?,
     onUpdateGhost: (PlacedHarakatGhost) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectGhost: ((String) -> Unit)? = null,
+    tapReach: () -> Float = { 0f }
 ) {
     if (ghosts.isEmpty()) return
 
     val active = ghosts.firstOrNull { it.instanceId == selectedGhostId && !it.locked }
     val latest by rememberUpdatedState(active)
+    val placed by rememberUpdatedState(ghosts)
+    val select by rememberUpdatedState(onSelectGhost)
+    val reach by rememberUpdatedState(tapReach)
+    val tapMod = if (onSelectGhost != null) {
+        modifier.pointerInput(Unit) {
+            detectTapGestures { p ->
+                placed.at(p, size.width.toFloat(), size.height.toFloat(), reach())?.let { select?.invoke(it.instanceId) }
+            }
+        }
+    } else {
+        modifier
+    }
     val gestureMod = if (active != null) {
-        modifier.pointerInput(active.instanceId) {
+        tapMod.pointerInput(active.instanceId) {
             detectTransformGestures { _, pan, zoom, rotation ->
                 val active = latest ?: return@detectTransformGestures
                 val w = size.width.coerceAtLeast(1).toFloat()
@@ -68,30 +89,32 @@ fun HarakatCanvasGhostOverlay(
                     active.copy(
                         xFraction = (active.xFraction + pan.x / w).coerceIn(0.05f, 0.95f),
                         yFraction = (active.yFraction + pan.y / h).coerceIn(0.05f, 0.95f),
-                        scalePx = (active.scalePx * zoom).coerceIn(24f, 420f),
+                        scalePx = (active.scalePx * zoom).coerceIn(24f, maxOf(420f, w, h)),
                         rotationDeg = (active.rotationDeg + rotation) % 360f
                     )
                 )
             }
         }
     } else {
-        modifier
+        tapMod
     }
 
     Canvas(modifier = gestureMod.fillMaxSize()) {
-        for (g in ghosts) {
-            val cx = size.width * g.xFraction
-            val cy = size.height * g.yFraction
-            val isSel = g.instanceId == selectedGhostId
-            val color = (if (isSel) Color(0xFFDF8856) else Color(0xFFF6EBD6))
-                .copy(alpha = g.opacity.coerceIn(0.10f, 0.90f))
+        for (g in ghosts) drawGhost(g, g.instanceId == selectedGhostId)
+    }
+}
 
-            withTransform({
-                translate(left = cx, top = cy)
-                rotate(degrees = g.rotationDeg, pivot = Offset.Zero)
-                scale(g.scalePx, g.scalePx, Offset.Zero)
-            }) { drawPath(g.mark.outline, color) }
-        }
+/** A light guide with a thin dark edge, so it is seen on any paper and over what is painted. */
+internal fun DrawScope.drawGhost(g: PlacedHarakatGhost, selected: Boolean) {
+    val alpha = g.opacity.coerceIn(0.10f, 0.90f)
+    val edge = (size.minDimension / 800f).coerceAtLeast(1f) / g.scalePx
+    withTransform({
+        translate(left = size.width * g.xFraction, top = size.height * g.yFraction)
+        rotate(degrees = g.rotationDeg, pivot = Offset.Zero)
+        scale(g.scalePx, g.scalePx, Offset.Zero)
+    }) {
+        drawPath(g.mark.outline, (if (selected) Color(0xFFDF8856) else Color(0xFFF6EBD6)).copy(alpha = alpha))
+        drawPath(g.mark.outline, Color(0xFF111318).copy(alpha = (alpha * 1.6f).coerceAtMost(0.90f)), style = Stroke(edge))
     }
 }
 
@@ -103,7 +126,14 @@ fun HarakatGuidePanel(
     onClearGhosts: () -> Unit,
     onSwitchToMatchedHarakatBrush: (targetSizePx: Float) -> Unit,
     onExportHarakatSvg: (Haraka) -> Unit,
-    modifier: Modifier = Modifier
+    onAddToCanvas: (Haraka) -> Unit,
+    onEditAsShape: (Haraka) -> Unit,
+    modifier: Modifier = Modifier,
+    selectedGhost: PlacedHarakatGhost? = null,
+    onDuplicateGhost: (PlacedHarakatGhost) -> Unit = {},
+    onDeleteGhost: (PlacedHarakatGhost) -> Unit = {},
+    /** How many taps guides have had: another on the one selected shows its mark again. */
+    guideTaps: Int = 0
 ) {
     val assets = LocalContext.current.assets
     val catalog = remember { harakatCatalog(assets) }
@@ -116,6 +146,17 @@ fun HarakatGuidePanel(
     }
     val sections = remember(shown) { shown.groupBy { it.shape }.toList() }
     val selectedMark = shown.firstOrNull { it.id == selectedId } ?: shown.first()
+    // a guide just selected has its mark here, so that what is added is what was tapped
+    var guideShown by rememberSaveable { mutableStateOf<String?>(null) }
+    val tapped = selectedGhost?.let { "${it.instanceId} $guideTaps" }
+    LaunchedEffect(tapped) {
+        if (selectedGhost == null || tapped == guideShown) return@LaunchedEffect
+        guideShown = tapped
+        val mark = selectedGhost.mark
+        selectedId = mark.id
+        if (shape != null && shape != mark.shape) shape = null
+        if (script != null && script != mark.script) script = null
+    }
     val matchedNibPx = (activeMainQalamPx * selectedMark.shape.qalamRatio).coerceAtLeast(3f)
 
     Surface(
@@ -124,109 +165,102 @@ fun HarakatGuidePanel(
         color = Color(0xFF1A1D26),
         tonalElevation = 8.dp
     ) {
-        Column(
-            modifier = Modifier
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Harakat & Tashkeel Guide (دليل التشكيل)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFFF6EBD6),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Main Qalam: ${activeMainQalamPx.roundToInt()} px → Harakat Qalam: ${matchedNibPx.roundToInt()} px",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFDF8856)
-                    )
-                }
-                if (placedGhosts.isNotEmpty()) {
-                    TextButton(onClick = onClearGhosts) {
-                        Text("Clear (${placedGhosts.size})", color = Color(0xFFFF8888))
-                    }
-                }
-            }
-
-            HarakatFilter("Shape · الشكل", HarakaShape.entries, shape, { "${it.labelAr} • ${it.labelEn}" },
-                { kind -> catalog.count { (kind == null || it.shape == kind) && (script == null || it.script == script) } }) { shape = it }
-            HarakatFilter("Script · الخط", HarakaScript.entries, script, { "${it.labelAr} • ${it.labelEn}" },
-                { hand -> catalog.count { (hand == null || it.script == hand) && (shape == null || it.shape == shape) } }) { script = it }
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
-                // another choice starts from its top
-                state = remember(shape, script) { LazyGridState() },
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(300.dp)
-                    .testTag("harakat marks"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                for ((kind, marks) in sections) {
-                    item(key = kind.name, span = { GridItemSpan(maxLineSpan) }) {
-                        Text("${kind.labelAr} • ${kind.labelEn} (${marks.size})", color = Color(0xFFDF8856),
-                            style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Harakat & Tashkeel Guide (دليل التشكيل)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFF6EBD6),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Main Qalam: ${activeMainQalamPx.roundToInt()} px → Harakat Qalam: ${matchedNibPx.roundToInt()} px",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFDF8856)
+                        )
                     }
-                    items(marks, key = { it.id }) { mark ->
-                        val isSel = mark.id == selectedMark.id
-                        Box(
-                            modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSel) Color(0xFF282E42) else Color(0xFF12141B))
-                                .border(
-                                    width = if (isSel) 1.5.dp else 1.dp,
-                                    color = if (isSel) Color(0xFFDF8856) else Color(0xFF262B38),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .selectable(isSel) { selectedId = mark.id }
-                                .semantics { contentDescription = mark.nameEn }
-                        ) {
-                            HarakatPreview(mark, Modifier.fillMaxSize().padding(8.dp))
+                    if (placedGhosts.isNotEmpty()) {
+                        TextButton(onClick = onClearGhosts) {
+                            Text("Clear (${placedGhosts.size})", color = Color(0xFFFF8888))
                         }
                     }
                 }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF12141B),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                if (selectedGhost != null) Column {
+                    Text("Selected guide · الدليل المحدد", color = Color(0xFF9AA2B4), style = MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { onDuplicateGhost(selectedGhost) }, modifier = Modifier.weight(1f)) {
+                            Text("Duplicate · كرّر")
+                        }
+                        OutlinedButton(onClick = { onDeleteGhost(selectedGhost) }, modifier = Modifier.weight(1f)) {
+                            Text("Delete · احذف", color = Color(0xFFFF8888))
+                        }
+                    }
+                }
+
+                HarakatFilter("Shape · الشكل", HarakaShape.entries, shape, { "${it.labelAr} • ${it.labelEn}" },
+                    { kind -> catalog.count { (kind == null || it.shape == kind) && (script == null || it.script == script) } }) { shape = it }
+                HarakatFilter("Script · الخط", HarakaScript.entries, script, { "${it.labelAr} • ${it.labelEn}" },
+                    { hand -> catalog.count { (hand == null || it.script == hand) && (shape == null || it.shape == shape) } }) { script = it }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    // another choice starts from its top
+                    state = rememberSaveable(shape, script, saver = LazyGridState.Saver) { LazyGridState() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                        .testTag("harakat marks"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    for ((kind, marks) in sections) {
+                        item(key = kind.name, span = { GridItemSpan(maxLineSpan) }) {
+                            Text("${kind.labelAr} • ${kind.labelEn} (${marks.size})", color = Color(0xFFDF8856),
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                        items(marks, key = { it.id }) { mark ->
+                            val isSel = mark.id == selectedMark.id
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSel) Color(0xFF282E42) else Color(0xFF12141B))
+                                    .border(
+                                        width = if (isSel) 1.5.dp else 1.dp,
+                                        color = if (isSel) Color(0xFFDF8856) else Color(0xFF262B38),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .selectable(isSel) { selectedId = mark.id }
+                                    .semantics { contentDescription = mark.nameEn }
+                            ) {
+                                HarakatPreview(mark, Modifier.fillMaxSize().padding(8.dp))
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF12141B),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        HarakatEnlargedGuideCanvas(
-                            mark = selectedMark,
-                            modifier = Modifier
-                                .size(110.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF191D35))
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "${selectedMark.nameAr}\n${selectedMark.nameEn}",
-                                color = Color(0xFFF6EBD6),
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = "Zone: ${selectedMark.shape.zone}",
                                 color = Color(0xFF8FB8FF),
@@ -244,51 +278,80 @@ fun HarakatGuidePanel(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                    }
 
-                    HorizontalDivider(color = Color(0xFF262B38))
+                        HorizontalDivider(color = Color(0xFF262B38))
 
-                    Text("Placement Rule (موضع الحركة)", color = Color(0xFFDF8856), style = MaterialTheme.typography.labelMedium)
-                    ArabicNote(selectedMark.shape.placeAr)
-                    Text(selectedMark.shape.placeEn, color = Color(0xFF9AA2B4), style = MaterialTheme.typography.bodySmall)
+                        Text("Placement Rule (موضع الحركة)", color = Color(0xFFDF8856), style = MaterialTheme.typography.labelMedium)
+                        ArabicNote(selectedMark.shape.placeAr)
+                        Text(selectedMark.shape.placeEn, color = Color(0xFF9AA2B4), style = MaterialTheme.typography.bodySmall)
 
-                    selectedMark.shape.write?.let { (ar, en) ->
-                        Text("Stroke Execution (طريقة الكتابة)", color = Color(0xFFDF8856), style = MaterialTheme.typography.labelMedium)
-                        ArabicNote(ar)
-                        Text(en, color = Color(0xFF9AA2B4), style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onSwitchToMatchedHarakatBrush(matchedNibPx) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Use ${matchedNibPx.roundToInt()}px Qalam")
+                        selectedMark.shape.write?.let { (ar, en) ->
+                            Text("Stroke Execution (طريقة الكتابة)", color = Color(0xFFDF8856), style = MaterialTheme.typography.labelMedium)
+                            ArabicNote(ar)
+                            Text(en, color = Color(0xFF9AA2B4), style = MaterialTheme.typography.bodySmall)
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                onPlaceGhostGuide(
-                                    PlacedHarakatGhost(
-                                        mark = selectedMark,
-                                        scalePx = (activeMainQalamPx * 2.4f).coerceIn(48f, 220f)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onSwitchToMatchedHarakatBrush(matchedNibPx) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Use ${matchedNibPx.roundToInt()}px Qalam")
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onPlaceGhostGuide(
+                                        PlacedHarakatGhost(
+                                            mark = selectedMark,
+                                            scalePx = newMarkSide(activeMainQalamPx)
+                                        )
                                     )
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("+ Trace Guide")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { onExportHarakatSvg(selectedMark) },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("+ Trace Guide")
+                            Text("Export ${selectedMark.nameEn} as SVG")
                         }
                     }
+                }
+            }
 
-                    OutlinedButton(
-                        onClick = { onExportHarakatSvg(selectedMark) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Export ${selectedMark.nameEn} as SVG")
-                    }
+            // below the scrolling part: what puts the mark on the canvas is always in sight
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HarakatEnlargedGuideCanvas(
+                    mark = selectedMark,
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF191D35))
+                )
+                Text(
+                    text = "${selectedMark.nameAr}\n${selectedMark.nameEn}",
+                    color = Color(0xFFF6EBD6),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onAddToCanvas(selectedMark) }, modifier = Modifier.weight(1f)) {
+                    Text("Add to canvas · أضف للوحة", textAlign = TextAlign.Center)
+                }
+                FilledTonalButton(onClick = { onEditAsShape(selectedMark) }, modifier = Modifier.weight(1f)) {
+                    Text("Edit as shape · حرّر كشكل", textAlign = TextAlign.Center)
                 }
             }
         }

@@ -8,7 +8,7 @@ An Android drawing studio for Arabic calligraphy on the Huawei MatePad Pro 13.2 
 
 ## What is in this repository
 
-The Android app starts from the [MatePad Beta 2 source](https://github.com/70hassan-hub/procraft/commit/84fa5bb680d4ec9621bcc115794d40b6637e7d08). The full tablet edition has its own application ID `com.prokhat.studio`, English and Arabic launcher labels, the ProKhat adaptive icon and a wide-color request. Its ID keeps its local gallery separate from ProCraft. The Kotlin namespace and Rust library name stay unchanged to keep the existing native bindings working.
+The Android app starts from the [MatePad Beta 2 source](https://github.com/70hassan-hub/procraft/commit/84fa5bb680d4ec9621bcc115794d40b6637e7d08). The full tablet edition has its own application ID `com.prokhat.studio`, English and Arabic launcher labels and the ProKhat adaptive icon. Its window asks for wide color only while a Display P3 canvas is open. Its ID keeps its local gallery separate from ProCraft. The Kotlin namespace and Rust library name stay unchanged to keep the existing native bindings working.
 
 | Area | Location | Status |
 | --- | --- | --- |
@@ -21,12 +21,12 @@ The Android app starts from the [MatePad Beta 2 source](https://github.com/70has
 
 Open a canvas and tap **ProKhat · خط** at the bottom. In **Brushes**, choose a pen, try it in the pad and tap **Apply · تطبيق**. The native brush library will show the working pen as **ProKhat Studio → Live Qalam**. The twelve original stock pens remain available.
 
-افتح لوحة الرسم واضغط على **ProKhat · خط** أسفل الشاشة. من **الأقلام** اختر القلم وجرّبه، ثم اضغط **تطبيق**. من **الشبكات** اختر ميزان النقط أو خطوط التعليق، ومن **التشكيل** اختر الحركة وأضف دليلًا لتتبعها. أغلق لوحة الأدلة قبل الكتابة فوقها.
+افتح لوحة الرسم واضغط على **ProKhat · خط** أسفل الشاشة. من **الأقلام** اختر القلم وجرّبه، ثم اضغط **تطبيق**. من **الشبكات** اختر ميزان النقط أو خطوط التعليق، ومن **التشكيل** اختر الحركة واضغط **أضف للوحة** لتصبح طبقة مستقلة تحرّكها وتكبّرها وتديرها، أو أضف دليلًا لتتبعها. أغلق لوحة الأدلة قبل الكتابة فوقها.
 
 - **Grids** lets you combine eleven guide types. Unlock a selected guide to position it. Close its panel to paint over the guide. Magnetic snapping is optional. Save a named preset for reuse or export an SVG grid or specification sheet.
-- **Harakat** offers 321 marks, sorted by shape and by script (Thuluth, Naskh, other), with placement notes. Tap **+ Trace Guide**, position it and close the panel. Use a matched nib for the mark. Tap the pen in the dock to switch back.
+- **Harakat** offers 321 marks, sorted by shape and by script (Thuluth, Naskh, other), with placement notes. Tap **Add to canvas · أضف للوحة** to put the mark on a layer of its own in the current color, ready to move, resize and turn. The layer is painted, so enlarging it a lot later softens it: for a big mark, place a trace guide at that size first, and the mark takes its place. Tap **Edit as shape · حرّر كشكل** to open the mark in Shape Builder. To write it by hand, tap **+ Trace Guide**, position it and close the panel. Tap a guide while the panel is open to select it, then move, duplicate or delete it alone. Use a matched nib for the mark. Tap the pen in the dock to switch back.
 - **M-Pencil** adjusts the pressure response, hover preview, palm guard and refresh preference. Pen shortcuts in the expanded dock depend on the events Android reports.
-- Tap a paper swatch to change the artwork background. Tap **×** to collapse the dock. Guides remain visible until hidden or cleared and stay separate from the artwork.
+- Tap a paper swatch to change the artwork background. Tap **×** to collapse the dock. Grids and guides stay separate from the painting, are kept with the artwork and remain visible until hidden or cleared.
 
 ## Build the tablet app
 

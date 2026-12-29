@@ -28125,6 +28125,116 @@ fn a_picture_brought_in_fills_an_empty_current_layer() {
     assert_ne!(s.paste_from_selection(red), Some(empty));
 }
 
+/// A shape goes on a layer of its own, even over an empty one, named and placed as asked, and is
+/// one step to undo and redo with what is on it.
+#[test]
+fn a_shape_goes_on_a_named_layer_of_its_own_where_it_is_put() {
+    let Some(s) = session(100, 100) else { return };
+    let layers = s.layers().len();
+    let shape = s.insert_shape(solid(20, 10, [255, 0, 0, 255]), 30, 40, "Fatha".to_owned()).unwrap();
+    assert_eq!(s.layers().len(), layers + 1);
+    let made = s.layers().into_iter().find(|l| l.current).unwrap();
+    assert_eq!((made.id, made.name.as_str()), (shape, "Fatha"));
+    let red = [255, 0, 0, 255];
+    let bare = pixel(&s, 5, 5);
+    let at_corners = [(29, 40), (30, 39), (30, 40), (49, 49), (50, 49), (49, 50)];
+    let edges = || at_corners.map(|(x, y)| pixel(&s, x, y));
+    assert_eq!(edges(), [bare, bare, red, red, bare, bare]);
+    assert_eq!(s.undo().as_deref(), Some("Imported Image"));
+    assert_eq!(s.layers().len(), layers);
+    assert_eq!(pixel(&s, 35, 45), bare);
+    assert!(s.redo().is_some());
+    assert_eq!(edges(), [bare, bare, red, red, bare, bare]);
+    // the handles go round it
+    let b = s.transform_begin().unwrap();
+    assert_eq!((b.width.round(), b.height.round()), (20.0, 10.0));
+    s.transform_end(false);
+    // straight colours: half red is as red as the whole of it
+    let half = s.insert_shape(solid(4, 4, [255, 0, 0, 128]), 0, 0, "Half".to_owned()).unwrap();
+    assert_eq!(s.copy_layer_contents(half).unwrap().rgba[..4], [128, 0, 0, 128]);
+}
+
+/// Whatever the current layer is, a shape brought in shows, takes a transform, and moves alone.
+#[test]
+fn a_shape_can_be_transformed_whatever_layer_was_current() {
+    let Some(s) = session(100, 100) else { return };
+    let put = || {
+        let id = s.insert_shape(solid(20, 20, [255, 0, 0, 255]), 40, 40, "Mark".to_owned()).unwrap();
+        assert!(s.transform_begin().is_some());
+        s.transform_end(false);
+        let l = s.layers().into_iter().find(|l| l.id == id).unwrap();
+        assert!(l.current && l.visible && !l.locked);
+        assert_eq!(pixel(&s, 50, 50), [255, 0, 0, 255]);
+        l
+    };
+    let locked = s.add_layer();
+    assert!(s.set_layer_locked(locked, true));
+    put();
+    let held = s.add_layer();
+    assert!(s.set_layer_alpha_lock(held, true));
+    put();
+    let masked = s.add_layer();
+    assert!(s.add_mask(masked).is_some());
+    put();
+    // inside a group that is open, it stays there; locked or hidden, it goes above the outermost such
+    let inner = s.paste_from_selection(block(100, (0, 0, 10, 10), [0, 0, 255, 255])).unwrap();
+    let group = s.group_picked();
+    assert!(s.select_layer(inner));
+    assert_eq!(put().parent, Some(group));
+    for shut in [true, false] {
+        assert!(s.select_layer(inner));
+        assert!(if shut { s.set_layer_locked(group, true) } else { s.set_layer_visible(group, false) });
+        assert_eq!(put().parent, None);
+        if shut {
+            assert!(s.set_layer_locked(group, false));
+        }
+    }
+    // layers picked before stay where they are
+    let blue = s.paste_from_selection(block(100, (0, 0, 10, 10), [0, 0, 255, 255])).unwrap();
+    let green = s.paste_from_selection(block(100, (80, 80, 90, 90), [0, 255, 0, 255])).unwrap();
+    assert!(s.pick_layer(blue));
+    let mark = s.insert_shape(solid(20, 20, [255, 0, 0, 255]), 40, 40, "Mark".to_owned()).unwrap();
+    assert_eq!(s.chosen_layers(), [mark]);
+    let before = [blue, green].map(|id| s.copy_layer_contents(id).unwrap().rgba);
+    assert!(s.transform_begin().is_some());
+    assert!(s.transform_set_size(40.0, 40.0).is_some());
+    s.transform_end(true);
+    assert_eq!([blue, green].map(|id| s.copy_layer_contents(id).unwrap().rgba), before);
+    assert_eq!(pixel(&s, 33, 33), [255, 0, 0, 255]);
+}
+
+/// A shape that isn't whole, or not wholly on the canvas, or that there is no room for, changes
+/// nothing.
+#[test]
+fn a_shape_that_cannot_go_in_changes_nothing() {
+    let Some(s) = session(100, 100) else { return };
+    let layers = s.layers().len();
+    let red = || solid(20, 20, [255, 0, 0, 255]);
+    let put = |image: crate::ThumbnailImage, x: i32, y: i32| s.insert_shape(image, x, y, "Mark".to_owned());
+    for (x, y) in [(-1, 0), (0, -1), (81, 0), (0, 81), (i32::MAX, 0)] {
+        assert_eq!(put(red(), x, y), None, "at {x}, {y}");
+    }
+    assert_eq!(put(crate::ThumbnailImage { width: 21, ..red() }, 0, 0), None);
+    assert_eq!(put(solid(0, 0, [0; 4]), 0, 0), None);
+    assert_eq!(s.layers().len(), layers);
+    assert!(!s.info().can_undo);
+    assert!(put(red(), 80, 80).is_some());
+    let full = {
+        let mut st = s.shared.lock();
+        while st.doc.has_room(1) {
+            st.doc.add_layer();
+        }
+        st.doc.layers().len()
+    };
+    assert_eq!(put(red(), 0, 0), None);
+    assert_eq!(s.layers().len(), full);
+}
+
+/// `width` × `height` pixels of the one colour `px`.
+fn solid(width: u32, height: u32, px: [u8; 4]) -> crate::ThumbnailImage {
+    crate::ThumbnailImage { width, height, rgba: px.repeat((width * height) as usize) }
+}
+
 /// Layers lifted out of one artwork drop into another with their settings, masks, clipping and
 /// groups, and their pixels as they were.
 #[test]

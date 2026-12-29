@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.BitmapFactory
@@ -342,7 +343,7 @@ fun CanvasInfoPage(vm: PocketViewModel, session: CanvasSession) {
             horizontalArrangement = Arrangement.spacedBy(cancelX - importX - InfoSize.CancelWidth), verticalAlignment = Alignment.CenterVertically,
         ) {
             if (page == InfoPage.Profile) {
-                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { importProfile.launch(arrayOf("*/*")) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { importProfile.launchOrTell(arrayOf("*/*"), context) }, contentAlignment = Alignment.Center) {
                     Icon(PcIcons.TabImport, tr("Import"), Modifier.size(24.dp), tint = if (c.light) Color.Black else k.ink)
                 }
             }
@@ -364,7 +365,7 @@ fun CanvasInfoPage(vm: PocketViewModel, session: CanvasSession) {
         ) {
             when (page) {
                 InfoPage.About -> AboutPage(k, info.createdMs.toLong(), dir, photo, author, { author = it.take(256) }, {
-                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    pickPhoto.launchOrTell(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), context)
                 }, signature)
                 InfoPage.Profile -> {
                     InfoRows(k, listOf(tr("Current color profile") to session.profile()), InfoSize.ProfileRow)

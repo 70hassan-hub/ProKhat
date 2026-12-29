@@ -115,7 +115,7 @@ pub fn artwork_preview_png(dir: String, max_side: u32) -> Option<Vec<u8>> {
 
 impl CanvasSession {
     /// The picture [`artwork_preview_png`] makes, of this artwork opened for it.
-    fn preview_png(&self, max_side: u32) -> Option<Vec<u8>> {
+    pub(crate) fn preview_png(&self, max_side: u32) -> Option<Vec<u8>> {
         // on the app's own device (made now if the app has none yet), not one of its own
         crate::device::warm_gpu();
         if !self.prepare_offscreen() {
@@ -1874,6 +1874,11 @@ impl CanvasSession {
     /// own; false if there is none.
     pub fn prepare_offscreen(&self) -> bool {
         let started = std::time::Instant::now();
+        // (the driver being tried in another process: the app's device goes by how that went, where
+        // one of this canvas's own would try the driver itself; on Android it is always the app's)
+        if cfg!(target_os = "android") || crate::device::probe_under_way(std::time::Duration::ZERO) {
+            crate::device::warm_gpu();
+        }
         // (a lost one can't draw: made again, else one of its own)
         if crate::device::kept().as_ref().is_some_and(procraft_gpu::Gpu::is_lost) {
             crate::device::warm_gpu();

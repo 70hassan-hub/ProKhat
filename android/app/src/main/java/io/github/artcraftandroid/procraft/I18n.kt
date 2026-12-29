@@ -9,12 +9,13 @@ import kotlin.reflect.KProperty
 class ProCraftApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        updateLanguage(resources.configuration)
+        // (the GPU's probe has a process of its own, and shows nothing)
+        if (!inGpuProbe()) updateLanguage(resources.configuration)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        updateLanguage(newConfig)
+        if (!inGpuProbe()) updateLanguage(newConfig)
     }
 }
 

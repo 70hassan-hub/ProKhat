@@ -1,0 +1,161 @@
+package com.prokhat.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidPath
+import io.github.artcraftandroid.procraft.core.ThumbnailImage
+import java.util.UUID
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Where a mark goes, in canvas pixels: its middle, its longer side, and its turn clockwise. */
+internal data class MarkPlace(val centre: Offset, val side: Float, val degrees: Float = 0f)
+
+/** A mark as painted: straight RGBA8, its top left at ([x], [y]) on the canvas. */
+internal class MarkPicture(val image: ThumbnailImage, val x: Int, val y: Int)
+
+/** The longer side a new mark or guide starts at, beside letters of this pen. */
+internal fun newMarkSide(qalamPx: Float) = (qalamPx * 2.4f).coerceIn(48f, 220f)
+
+/** The guide [mark] is put in place by: the selected one, else the last placed, never another mark's. */
+internal fun List<PlacedHarakatGhost>.guideFor(mark: Haraka, selectedId: String?): PlacedHarakatGhost? {
+    val its = filter { it.mark.id == mark.id }
+    return its.firstOrNull { it.instanceId == selectedId } ?: its.lastOrNull()
+}
+
+/** The guide under [p] on a [w] by [h] page, the topmost first; one just beside it, within [reach], if none is. */
+internal fun List<PlacedHarakatGhost>.at(p: Offset, w: Float, h: Float, reach: Float): PlacedHarakatGhost? {
+    fun PlacedHarakatGhost.holds(reach: Float): Boolean {
+        val turn = Math.toRadians(rotationDeg.toDouble())
+        val dx = p.x - xFraction * w
+        val dy = p.y - yFraction * h
+        val x = (dx * cos(turn) + dy * sin(turn)).toFloat()
+        val y = (dy * cos(turn) - dx * sin(turn)).toFloat()
+        val box = mark.outline.getBounds()
+        return x >= box.left * scalePx - reach && x <= box.right * scalePx + reach &&
+            y >= box.top * scalePx - reach && y <= box.bottom * scalePx + reach
+    }
+    return lastOrNull { it.holds(0f) } ?: lastOrNull { it.holds(reach) }
+}
+
+/** Another guide like this one, a little below and beside it so that both show. */
+internal fun PlacedHarakatGhost.another(w: Float, h: Float): PlacedHarakatGhost {
+    val dx = scalePx / 4 / w
+    val dy = scalePx / 4 / h
+    return copy(
+        instanceId = UUID.randomUUID().toString().take(8),
+        xFraction = (if (xFraction + dx > .95f) xFraction - dx else xFraction + dx).coerceIn(.05f, .95f),
+        yFraction = (if (yFraction + dy > .95f) yFraction - dy else yFraction + dy).coerceIn(.05f, .95f),
+    )
+}
+
+/**
+ * Where the mark goes on a [w] by [h] canvas: as its [guide] has it, else in the middle of what is
+ * [seen] of the canvas. All of it is kept on the canvas, what is past the edge being lost for good.
+ */
+internal fun Haraka.place(guide: PlacedHarakatGhost?, seen: Offset?, qalamPx: Float, w: Int, h: Int): MarkPlace {
+    val asked = if (guide != null) {
+        MarkPlace(Offset(guide.xFraction * w, guide.yFraction * h), guide.scalePx, guide.rotationDeg)
+    } else {
+        MarkPlace(seen ?: Offset(w / 2f, h / 2f), newMarkSide(qalamPx))
+    }
+    val edge = rings(Offset.Zero, asked.side, asked.degrees).flatten()
+    val left = edge.minOf { it.x }
+    val top = edge.minOf { it.y }
+    val right = edge.maxOf { it.x }
+    val bottom = edge.maxOf { it.y }
+    // a clear pixel all round, and the soft edge's own
+    val room = 1.5f
+    val fit = minOf(1f, (w - 2 * room) / (right - left), (h - 2 * room) / (bottom - top)).coerceAtLeast(0f)
+    return asked.copy(
+        centre = Offset(
+            asked.centre.x.coerceAtMost(w - room - right * fit).coerceAtLeast(room - left * fit),
+            asked.centre.y.coerceAtMost(h - room - bottom * fit).coerceAtLeast(room - top * fit),
+        ),
+        side = asked.side * fit,
+    )
+}
+
+/** The mark painted in [rgb] at [at], as big as it is and no bigger; none on a canvas too small for it. */
+internal fun Haraka.picture(rgb: Int, at: MarkPlace): MarkPicture? {
+    if (at.side < 1f) return null
+    val edge = rings(at.centre, at.side, at.degrees).flatten()
+    // (the lines fall this short of the curve painted at most)
+    val short = .15f
+    val left = floor(edge.minOf { it.x } - short).toInt() - 1
+    val top = floor(edge.minOf { it.y } - short).toInt() - 1
+    val w = ceil(edge.maxOf { it.x } + short).toInt() + 1 - left
+    val h = ceil(edge.maxOf { it.y } + short).toInt() + 1 - top
+    // a copy: the outline is shared
+    val path = Path(outline.asAndroidPath())
+    path.transform(Matrix().apply {
+        setScale(at.side, at.side)
+        postRotate(at.degrees)
+        postTranslate(at.centre.x - left, at.centre.y - top)
+    })
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+        Canvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG))
+        val bytes = ByteArray(w * h * 4)
+        val row = IntArray(w)
+        var n = 0
+        for (y in 0 until h) {
+            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+            for (c in row) {
+                // the colour itself everywhere, so that soft edges take no dark in
+                bytes[n++] = (rgb ushr 16).toByte()
+                bytes[n++] = (rgb ushr 8).toByte()
+                bytes[n++] = rgb.toByte()
+                bytes[n++] = (c ushr 24).toByte()
+            }
+        }
+        return MarkPicture(ThumbnailImage(w.toUInt(), h.toUInt(), bytes), left, top)
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+private val STEP = Regex("([MLCZ])([^MLCZ]*)")
+
+/** The mark's closed outlines at a place, their curves as lines no more than about 0.15 pixels off. */
+internal fun Haraka.rings(centre: Offset, side: Float, degrees: Float): List<List<Vertex>> {
+    val turn = Math.toRadians(degrees.toDouble())
+    val across = (cos(turn) * side / Haraka.UNIT).toFloat()
+    val down = (sin(turn) * side / Haraka.UNIT).toFloat()
+    fun at(x: Float, y: Float) = Vertex(centre.x + x * across - y * down, centre.y + x * down + y * across)
+    val rings = mutableListOf<MutableList<Vertex>>()
+    for (step in STEP.findAll(d)) {
+        val n = step.groupValues[2].trim().split(' ').mapNotNull { it.toFloatOrNull() }
+        when (step.groupValues[1]) {
+            "M" -> rings.add(mutableListOf(at(n[0], n[1])))
+            "L" -> rings.last().add(at(n[0], n[1]))
+            "C" -> {
+                val p = rings.last().last()
+                val a = at(n[0], n[1])
+                val b = at(n[2], n[3])
+                val q = at(n[4], n[5])
+                val bend = maxOf(hypot(p.x - 2 * a.x + b.x, p.y - 2 * a.y + b.y),
+                    hypot(a.x - 2 * b.x + q.x, a.y - 2 * b.y + q.y))
+                val count = ceil(sqrt(.75f * bend / .15f)).toInt().coerceIn(4, 400)
+                for (i in 1..count) {
+                    val t = i / count.toFloat()
+                    val u = 1 - t
+                    rings.last().add(Vertex(
+                        u * u * u * p.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * q.x,
+                        u * u * u * p.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * q.y))
+                }
+            }
+            // closed by itself: the start isn't told twice
+            "Z" -> rings.last().let { if (it.last() == it.first()) it.removeAt(it.lastIndex) }
+        }
+    }
+    return rings
+}

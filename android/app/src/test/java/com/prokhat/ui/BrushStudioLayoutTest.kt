@@ -132,6 +132,81 @@ class BrushStudioLayoutTest {
         assertTrue(compose.onNodeWithTag("test pad").getUnclippedBoundsInRoot().right <= 446.dp)
     }
 
+    private fun padPlace() = compose.onNodeWithTag("test pad").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+    /** Goes through every setting to the last: each comes into view under the pad, which stays where it was. */
+    private fun thePadStaysOverEverySetting() {
+        val was = padPlace()
+        for (setting in listOf("Qattah Cut Angle", "Nib Thickness (Aspect Ratio)", "Default Nib Size", "Full Azimuth", "Stroke Spacing",
+            "StreamLine Stabilization", "Pressure Width Flex", "Tilt Corner-Hairline Sensitivity", "Ink Flow", "Pressure Bleed",
+            "Velocity Dry-Ink Break", "Paper Grain")) {
+            val at = compose.onNodeWithText(setting).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$setting: $at, the pad $was", at.top >= was.bottom)
+            assertEquals(setting, was, padPlace())
+        }
+        compose.onAllNodes(hasSetProgress()).onLast().performScrollTo().assertIsDisplayed()
+        assertEquals(was, padPlace())
+    }
+
+    @Test fun thePadStaysWhileTheSettingsScroll() {
+        show()
+        thePadStaysOverEverySetting()
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h628dp-land-xhdpi") fun thePadStaysOnATabletOnItsSide() {
+        show()
+        thePadStaysOverEverySetting()
+    }
+
+    @Test @Config(qualifiers = "w900dp-h400dp-land-xhdpi") fun aShortWindowLeavesMoreRoomForTheSettings() {
+        show()
+        val pad = padPlace()
+        val settings = compose.onNodeWithTag("brush settings").getUnclippedBoundsInRoot()
+        assertTrue("$pad $settings", pad.bottom - pad.top < settings.bottom - settings.top)
+        thePadStaysOverEverySetting()
+    }
+
+    @Test fun thePadStaysWhileASliderMovesAndForAnotherPen() {
+        show()
+        val was = padPlace()
+        slide(9f, letGo = false)
+        assertEquals(was, padPlace())
+        slide(60f, letGo = true)
+        assertEquals(was, padPlace())
+        compose.onNodeWithText("Thuluth Qalam").performClick()
+        compose.waitForIdle()
+        assertEquals(was, padPlace())
+    }
+
+    @Test fun thePadsHeightGoesByItsPane() {
+        for ((pane, tall) in listOf(-20 to 0f, 0 to 0f, 200 to 90f, 300 to 108f, 472 to 169.9f, 500 to 170f, 1000 to 170f)) {
+            assertEquals("$pane", tall, studioPadHeight(pane.dp).value, 0.1f)
+        }
+    }
+
+    @Test fun thePadsNibFollowsTheSettings() {
+        // the size to both ends of its slider, where the nib stood still
+        val reaches = listOf(4f, 10f, 94f, 150f, 200f).map { padNib(naskh.copy(angleDeg = 0f, defaultSizePx = it), 2f).first.x }
+        assertEquals(reaches.distinct().sorted(), reaches)
+        val upright = padNib(naskh.copy(angleDeg = 90f, defaultSizePx = 200f), 2f).first
+        assertEquals(0f, upright.x, 0.01f)
+        assertEquals(reaches.last(), upright.y, 0.01f)
+        val (thin, thick) = listOf(0.1f, 0.4f).map { padNib(naskh.copy(aspectRatio = it, defaultSizePx = 100f), 2f).second }
+        assertEquals(4f, thick / thin, 0.01f)
+    }
+
+    @Test fun theSampleHeadIsLargeAndFollowsTheSettings() {
+        val sizes = listOf(4f, 11f, 42f, 94f, 200f)
+        val heads = sizes.map { padHead(naskh.copy(angleDeg = 0f, defaultSizePx = it), 60f).first.x }
+        assertEquals(heads.distinct().sorted(), heads)
+        assertEquals(60f, heads.last(), 0.01f)
+        // larger than the small nib it stands for
+        assertTrue(heads[1] > 2f * padNib(naskh.copy(angleDeg = 0f, defaultSizePx = 11f), 1f).first.x)
+        val turned = padHead(naskh.copy(angleDeg = 90f, defaultSizePx = 200f), 60f).first
+        assertEquals(0f, turned.x, 0.01f)
+        assertEquals(60f, turned.y, 0.01f)
+    }
+
     @Test fun aTapsShakeFillsOneRegion() {
         // cells 4 across, on a page drawn about 1 to 1 dp
         val n = 25
@@ -167,6 +242,8 @@ class BrushStudioLayoutTest {
 
     @Test fun undoTakesBackTheLastTestStroke() {
         show()
+        // the sample an empty pad shows is no stroke
+        compose.onNodeWithText("Clear").assertIsNotEnabled()
         compose.onNodeWithText("Undo stroke").assertIsNotEnabled()
         val pad = compose.onNodeWithTag("test pad")
         pad.performTouchInput { swipe(centerLeft + percentOffset(.1f, .2f), center + percentOffset(0f, .2f)) }

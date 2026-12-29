@@ -2744,8 +2744,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
         // (nothing is being saved yet as the app starts)
         viewModelScope.launch { bringIn() }
-        // the GPU made while the gallery shows, so the first artwork opens at once
-        viewModelScope.launch(Dispatchers.Default) { io.github.artcraftandroid.procraft.core.warmGpu() }
+        // the GPU made while the gallery shows, so the first artwork opens at once (its driver tried in
+        // another process first, where this build hasn't yet; not among the threads that wait for it)
+        viewModelScope.launch(Dispatchers.IO) {
+            io.github.artcraftandroid.procraft.GpuProbe.run(getApplication<Application>())
+            io.github.artcraftandroid.procraft.core.warmGpu()
+        }
         // and the brushes read (with many imported, reading them took seconds at each open)
         viewModelScope.launch(Dispatchers.IO) { io.github.artcraftandroid.procraft.core.prepareBrushes(brushesDir.path) }
     }
@@ -4677,11 +4681,18 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         return io.github.artcraftandroid.procraft.ui.ModifyTouch(id, modifyPress, bar)
     }
 
-    /** The gesture settings as the canvas's touches (in the shared core) take them. */
-    fun touchSettings(): io.github.artcraftandroid.procraft.core.TouchSettings =
+    /** The gesture settings as the canvas's touches (in the shared core) take them, for a [mouse]'s touch or any other. */
+    fun touchSettings(mouse: Boolean = false): io.github.artcraftandroid.procraft.core.TouchSettings =
         tabletTouchSettings(gestures.touchSettings(rapidUndoDelay * 1000.0), penButtonActions, penButtonPlugins.map { it?.takeIf(penActionKeys::contains) }).let {
-            if (studioPrefs.stylusOnlyDraw) it.copy(fingerPaint = false, oneFingerPan = true, modelFingerPaint = false) else it
+            if (studioPrefs.stylusOnly(mouse)) it.copy(fingerPaint = false, oneFingerPan = true, modelFingerPaint = false) else it
         }
+
+    /** A pen has come to the canvas: kept, as only the pen paints from then on unless M-Pencil says otherwise. */
+    fun penSeen() {
+        if (studioPrefs.penSeen) return
+        studioPrefs = studioPrefs.copy(penSeen = true)
+        com.prokhat.store.ProKhatPrefsStore(getApplication<Application>()).saveMPencilPrefs(studioPrefs)
+    }
 
     /** The middle of the screen (window pixels), for menus a button opens. */
     var screenCentre = Offset(800f, 1280f)
@@ -5725,6 +5736,36 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
         refresh()
         if (transform) toggleTransform()
+        return true
+    }
+
+    /**
+     * [image] (straight RGBA) goes on a layer of its own called [name], its top left at ([x], [y]),
+     * ready to transform with its proportions kept; false, and a message, if it couldn't.
+     */
+    fun insertShape(image: io.github.artcraftandroid.procraft.core.ThumbnailImage, x: Int, y: Int, name: String): Boolean {
+        val s = session ?: return false
+        if (transforming) endTransform(true)
+        closePanels()
+        // on a model it is placed on the surface, as a picture is
+        if (modelOpen && !modelFlat) {
+            if (!s.modelPictureBegin(image, true)) {
+                message = noRoom()
+                return false
+            }
+            readModelPicture()
+            refresh()
+            return true
+        }
+        // else transform would take only what is selected of it
+        if (hasSelection) clearSelection()
+        if (s.insertShape(image, x, y, name) == null) {
+            message = noRoom()
+            return false
+        }
+        refresh()
+        if (layersShown) refreshThumbnails()
+        toggleTransform(TransformKind.UNIFORM)
         return true
     }
 
@@ -10408,8 +10449,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- transform ----
 
-    /** The transform button: opens transform on the current layer, or keeps it and closes. */
-    fun toggleTransform() {
+    /**
+     * The transform button: opens transform on the current layer, or keeps it and closes. It opens
+     * in the way last chosen, unless [kind] is another for this once.
+     */
+    fun toggleTransform(kind: TransformKind = enumPref(TRANSFORM_KIND, TransformKind.FREEFORM)) {
         // a picture being placed on a model is kept
         if (modelPictureBox != null) {
             endModelPicture(keep = true)
@@ -10433,7 +10477,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // a warp lays its mesh over what began
-        transformBox = s.transformSetKind(transformKind) ?: transformBox
+        transformKind = kind
+        transformBox = s.transformSetKind(kind) ?: transformBox
         transformPopup = TransformPopup.NONE
         refreshView()
         transforming = true

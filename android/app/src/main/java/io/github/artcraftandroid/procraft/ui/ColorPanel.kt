@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.Animatable
@@ -1682,11 +1683,11 @@ private fun NewPaletteButton(vm: CanvasViewModel) {
             }
             MenuItem(PcIcons.MenuFolder, tr("New from file")) {
                 open = false
-                file.launch(arrayOf("*/*"))
+                file.launchOrTell(arrayOf("*/*"), context)
             }
             MenuItem(PcIcons.MenuPhoto, tr("New from photos")) {
                 open = false
-                photos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                photos.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context)
             }
             MenuDivider()
             MenuItem(PcIcons.MenuRestore, tr("Restore example palettes")) {

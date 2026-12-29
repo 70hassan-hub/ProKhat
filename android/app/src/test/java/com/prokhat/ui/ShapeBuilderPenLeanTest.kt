@@ -31,6 +31,26 @@ class ShapeBuilderPenLeanTest {
         assertEquals(2,d.layers.size)
     }
 
+    // The second cell cut in two by a mark that reaches past it.
+    @Test fun aMarkIsTheTopLayerAndCutCellsKeepTheirColour() {
+        val cut = BuilderMesh(listOf(Vertex(0f,0f),Vertex(1f,0f),Vertex(1.5f,0f),Vertex(2f,0f),Vertex(3f,0f),
+            Vertex(0f,1f),Vertex(1f,1f),Vertex(1.5f,1f),Vertex(2f,1f),Vertex(3f,1f)),emptyList(),
+            (0..3).map { listOf(intArrayOf(it,it+1,it+6,it+5)) })
+        val at = listOf(Vertex(.5f,.5f),Vertex(1.25f,.5f),Vertex(1.75f,.5f),Vertex(2.5f,.5f))
+        val old = Design(mesh,listOf(ShapeLayer(1,setOf(0),symmetry=4),ShapeLayer(2,setOf(1),false)),0)
+        val d = old.withMark(cut,at,listOf(false,false,true,true),7)
+        assertSame(cut,d.mesh)
+        assertEquals(listOf(ShapeLayer(1,setOf(0),symmetry=4),ShapeLayer(2,setOf(1,2),false),ShapeLayer(7,setOf(2,3))),d.layers)
+        assertEquals(2,d.active)
+        // or clearing the shape would let the guides be made again, without the mark
+        assertTrue(d.nodesEdited)
+
+        val alone = Design(BuilderMesh(emptyList(),emptyList(),emptyList()),emptyList())
+            .withMark(cut,at,listOf(false,true,false,true),7)
+        assertEquals(listOf(ShapeLayer(7,setOf(1,3))),alone.layers)
+        assertEquals(0,alone.active)
+    }
+
     private fun BuilderMesh.under(radius: Float, vararg path: Vertex) = mutableSetOf<Int>().also { picked ->
         val covered = uncovered()
         for (i in 1 until path.size) cover(path[i-1],path[i],radius,covered) { picked.add(it) }

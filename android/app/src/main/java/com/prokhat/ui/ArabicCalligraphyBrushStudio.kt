@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -40,6 +42,10 @@ const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
 
 /** The least the studio's three panes fit side by side in. */
 private val StudioLeastWidth = 720.dp
+
+/** How tall the test pad is in a settings pane [pane] tall: a short one keeps more than half for the settings. */
+internal fun studioPadHeight(pane: Dp): Dp =
+    minOf(170.dp, maxOf(pane * 0.36f, minOf(96.dp, pane * 0.45f))).coerceAtLeast(0.dp)
 
 enum class QalamAngleMode(val label: String) {
     FIXED_QATTAH("Fixed Qattah"),
@@ -289,6 +295,8 @@ fun ArabicCalligraphyBrushStudioScreen(
     val room = maxOf(maxWidth, StudioLeastWidth)
     val setsWidth = (room * 0.18f).coerceIn(180.dp, 230.dp)
     val pensWidth = (room * 0.27f).coerceIn(220.dp, 300.dp)
+    // less the room around the panes and within the settings' own
+    val padHeight = studioPadHeight(maxHeight - 72.dp)
     Row(
         modifier = Modifier
             .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth)
@@ -560,15 +568,33 @@ fun ArabicCalligraphyBrushStudioScreen(
             } else {
                 val modified = isBrushModifiedFromFactory(editingBrush)
                 val letGo = { onHold(null) }
+                Column(Modifier.fillMaxSize().padding(20.dp)) {
+                // Live interactive M-Pencil Qalam scratch pad: first, and out of the scrolling, so it
+                // holds its place while the settings under it are looked through and changed
+                LiveQalamTestPad(
+                    brush = editingBrush,
+                    modifier = Modifier
+                        .testTag("test pad")
+                        .fillMaxWidth()
+                        .height(padHeight)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF10131C))
+                )
+                Spacer(Modifier.height(14.dp))
                 Column(
                     modifier = Modifier
-                        .padding(20.dp)
+                        .testTag("brush settings")
+                        .weight(1f)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         Text(
                             text = editingBrush.nameAr,
+                            // (as wide as the pane: at its own width a short name broke in two)
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Left,
                             style = MaterialTheme.typography.titleMedium,
                             color = Color(0xFFF6EBD6),
                             fontWeight = FontWeight.SemiBold
@@ -593,17 +619,6 @@ fun ArabicCalligraphyBrushStudioScreen(
                             }
                         }
                     }
-
-                    // Live interactive M-Pencil Qalam scratch pad
-                    LiveQalamTestPad(
-                        brush = editingBrush,
-                        modifier = Modifier
-                            .testTag("test pad")
-                            .fillMaxWidth()
-                            .height(170.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF10131C))
-                    )
 
                     // Nib Geometry Section
                     Text("Qalam Nib Geometry (قَطّة القلم)", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
@@ -671,6 +686,7 @@ fun ArabicCalligraphyBrushStudioScreen(
                         onHold(editingBrush.id to "Paper Grain")
                         updateBrushInCurrentSet(editingBrush.copy(paperGrain = it))
                     }
+                }
                 }
             }
         }
@@ -814,6 +830,27 @@ private fun QalamStrokePreviewRibbon(brush: ArabicCalligraphyBrushUi, modifier: 
     }
 }
 
+/**
+ * The nib the test pad writes with, in pixels: from its middle to one end, and how thick it is.
+ * Small enough that the slider's largest size fits the pad, so each step of it shows.
+ */
+internal fun padNib(brush: ArabicCalligraphyBrushUi, density: Float): Pair<Offset, Float> {
+    val half = brush.defaultSizePx * 0.18f * density
+    val rad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
+    // clockwise, as the canvas turns the cut
+    return Offset(cos(rad) * half, sin(rad) * half) to (half * 2f * brush.aspectRatio).coerceAtLeast(2f)
+}
+
+/**
+ * The nib's head as the empty pad shows it, larger than it writes: from its middle to one end, and how
+ * thick it is, [most] being the reach of the slider's largest size. A small nib is enlarged the most.
+ */
+internal fun padHead(brush: ArabicCalligraphyBrushUi, most: Float): Pair<Offset, Float> {
+    val half = most * (brush.defaultSizePx / 200f).coerceIn(0f, 1f).pow(0.5f)
+    val rad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
+    return Offset(cos(rad) * half, sin(rad) * half) to (half * 2f * brush.aspectRatio).coerceAtLeast(2f)
+}
+
 /** Interactive test pad letting the calligrapher feel qattah angle, streamline, and nib ratio immediately. */
 @Composable
 private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier = Modifier) {
@@ -826,6 +863,17 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .drawBehind {
+                    // Subtle writing baseline guide
+                    drawLine(
+                        color = Color(0xFF283044),
+                        start = Offset(24f, size.height * 0.62f),
+                        end = Offset(size.width - 24f, size.height * 0.62f),
+                        strokeWidth = 1.5f
+                    )
+                }
+                // the flow thins the ink as a whole: its pieces, laid over each other, came out solid
+                .graphicsLayer { alpha = brush.flow.coerceIn(0.25f, 1f) }
                 .pointerInput(brush.id) {
                     detectDragGestures(
                         onDragStart = { offset -> activeStroke = listOf(offset) },
@@ -848,20 +896,8 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                     )
                 }
         ) {
-            // Subtle writing baseline guide
-            drawLine(
-                color = Color(0xFF283044),
-                start = Offset(24f, size.height * 0.62f),
-                end = Offset(size.width - 24f, size.height * 0.62f),
-                strokeWidth = 1.5f
-            )
-
-            val halfNib = (brush.defaultSizePx * 0.36f).coerceIn(4f, 34f)
-            val rad = Math.toRadians(brush.angleDeg.toDouble()).toFloat()
-            val dx = cos(rad) * halfNib
-            val dy = sin(rad) * halfNib // clockwise, as the canvas turns the cut
-            val strokeW = (halfNib * 2f * brush.aspectRatio).coerceAtLeast(2f)
-            val ink = Color(0xFFF6EBD6).copy(alpha = brush.flow.coerceIn(0.25f, 1f))
+            val (reach, strokeW) = padNib(brush, density)
+            val ink = Color(0xFFF6EBD6)
 
             fun renderStroke(pts: List<Offset>) {
                 for (i in 0 until pts.size - 1) {
@@ -872,15 +908,38 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
                     for (s in 0..subSteps) {
                         val f = s / subSteps.toFloat()
                         val p = Offset(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
-                        drawLine(ink, Offset(p.x - dx, p.y - dy), Offset(p.x + dx, p.y + dy), strokeWidth = strokeW)
+                        drawLine(ink, p - reach, p + reach, strokeWidth = strokeW)
                     }
+                    // what the nib's edge passes over between them, or fine stripes show through
+                    drawPath(Path().apply {
+                        val (a1, a2) = (a - reach) to (a + reach)
+                        val (b1, b2) = (b - reach) to (b + reach)
+                        moveTo(a1.x, a1.y); lineTo(a2.x, a2.y); lineTo(b2.x, b2.y); lineTo(b1.x, b1.y); close()
+                    }, ink)
                 }
             }
 
             strokes.now.forEach(::renderStroke)
             renderStroke(activeStroke)
+            // nothing written yet: the nib's head and a stroke of it, to follow the settings by
+            if (strokes.now.isEmpty() && activeStroke.isEmpty()) {
+                val head = Offset(size.width * 0.17f, size.height * 0.46f)
+                val (end, thick) = padHead(brush, minOf(size.height * 0.36f, size.width * 0.15f))
+                drawLine(ink, head - end, head + end, strokeWidth = thick)
+                renderStroke(List(41) { i ->
+                    val t = i / 40f
+                    Offset(size.width * (0.42f + 0.42f * t), size.height * (0.62f - 0.14f * sin(t * 2f * Math.PI.toFloat())))
+                })
+            }
         }
 
+        // the angle stands by its slider: here its digits would shift the words as it turned
+        Text(
+            text = "Test Pad · لوحة التجربة",
+            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+            color = Color(0xFF6B748B),
+            style = MaterialTheme.typography.labelSmall
+        )
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -888,11 +947,6 @@ private fun LiveQalamTestPad(brush: ArabicCalligraphyBrushUi, modifier: Modifier
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Test Pad (${brush.angleDeg.roundToInt()}°)",
-                color = Color(0xFF6B748B),
-                style = MaterialTheme.typography.labelSmall
-            )
             TextButton(
                 onClick = { strokes.undo() },
                 enabled = strokes.canUndo,

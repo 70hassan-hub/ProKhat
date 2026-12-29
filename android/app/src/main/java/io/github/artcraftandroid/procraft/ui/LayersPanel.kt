@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.Animatable
@@ -1081,6 +1082,7 @@ private val TileFill = Color(0xFF3B3B3D)
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun ChannelTray(vm: CanvasViewModel, l: LayerInfo) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Row(Modifier.fillMaxWidth().height(159.dp).background(TrayFill).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(tr("Color"), tr("Roughness"), tr("Metallic")).forEachIndexed { c, label ->
             val chosen = l.current && vm.channelTileChosen && vm.modelChannel == c
@@ -1093,7 +1095,7 @@ private fun ChannelTray(vm: CanvasViewModel, l: LayerInfo) {
                     .combinedClickable(
                         onLongClick = {
                             val images = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
-                            replace.launch(androidx.activity.result.PickVisualMediaRequest(images))
+                            replace.launchOrTell(androidx.activity.result.PickVisualMediaRequest(images), context)
                         },
                     ) {
                         if (!l.current) vm.selectLayer(l.id)

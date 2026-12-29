@@ -116,8 +116,12 @@ class MainActivity : ComponentActivity() {
         // the next backend (one that drew is trusted until the app or the system is updated); and
         // how the last runs ended, so that a driver that crashed them while drawing sends this one
         // to the other backend
-        io.github.artcraftandroid.procraft.core.setGpuRecordFolder(filesDir.path, installedBuild())
+        io.github.artcraftandroid.procraft.core.setGpuRecordFolder(filesDir.path, installedBuild(this))
+        GpuProbe.crashIfAsked(this)
         AppLog.toGpuStart(this)
+        // the first try in each build is made apart, in a process of its own (the model runs it): a driver
+        // that crashes there closes nothing here
+        GpuProbe.begin()
         // text's fonts given to the core, off the main thread
         io.github.artcraftandroid.procraft.canvas.TextRenderer.prepare(assets, java.io.File(filesDir, "fonts"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
@@ -157,12 +161,6 @@ class MainActivity : ComponentActivity() {
         val dir = intent?.getStringExtra(InterfaceSwitch.OPEN_ARTWORK) ?: return
         intent.removeExtra(InterfaceSwitch.OPEN_ARTWORK)
         vm.openFolder(java.io.File(dir))
-    }
-
-    /** The app as installed and the system it runs on, as one text: it differs once either is updated. */
-    private fun installedBuild(): String {
-        val installed = runCatching { packageManager.getPackageInfo(packageName, 0).lastUpdateTime }.getOrDefault(0L)
-        return "$installed ${Build.FINGERPRINT}"
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
