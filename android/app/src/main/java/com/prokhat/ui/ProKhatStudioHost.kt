@@ -424,11 +424,12 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
         val (w, h) = vm.canvasSize()
         return Rect(0f, 0f, vm.windowSize.x, vm.windowSize.y).contains(onWindow(Offset(guide.xFraction * w, guide.yFraction * h)))
     }
-    /** Whether the panel lies over any of a mark at [place]. */
+    /** Whether the panel would hide a mark laid at [place]: it lies over some of it, or over the middle of an upright window. */
     fun underPanel(place: MarkPlace): Boolean {
         val m = vm.viewMatrix
         val reach = place.side / 2 * hypot(m[0], m[1])
-        return panelAt?.overlaps(Rect(onWindow(place.centre), reach)) == true
+        val panel = panelAt ?: return false
+        return panel.contains(vm.windowSize / 2f) || panel.overlaps(Rect(onWindow(place.centre), reach))
     }
     fun guideFor(mark: Haraka) = harakatGhosts.guideFor(mark, selectedGhostId, ::inSight)
     /** Lays [guide] on the part of the page the panel leaves open: upright it was laid under the panel. */

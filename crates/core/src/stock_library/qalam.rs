@@ -485,7 +485,8 @@ impl CanvasSession {
         let laid: Vec<(Pointer, Vec<Sample>)> = if strokes.is_empty() {
             let room = wide - aside;
             let line = [0.1, 0.9].map(|x| at(aside + room * x, tall * 0.56));
-            let hairline = pad_hairline(at(aside + room * 0.7, tall * 0.36), tall * 0.13 * k, degrees);
+            // (under the wave's crest: the pad's buttons are above its trough)
+            let hairline = pad_hairline(at(aside + room * 0.3, tall * 0.8), tall * 0.13 * k, degrees);
             vec![(Pointer::Stylus, pad_sample(line[0], line[1], tall * 0.13 * k)), (Pointer::Stylus, hairline)]
         } else {
             strokes.iter().filter(|s| !s.samples.is_empty()).map(|s| {
