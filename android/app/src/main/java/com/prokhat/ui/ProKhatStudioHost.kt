@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -348,9 +349,15 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
             }
         }
     }
+    val clearMark = with(LocalDensity.current) { CLEAR_MARK_DP.dp.toPx() }
+    fun clearPx(): Float {
+        val (w, h) = vm.canvasSize()
+        val middle = vm.windowSize / 2f
+        return clearMarkPx(vm.windowToCanvas(middle), vm.windowToCanvas(middle + Offset(clearMark, 0f)), w, h)
+    }
     fun placeOf(mark: Haraka, guide: PlacedHarakatGhost?): MarkPlace {
         val (w, h) = vm.canvasSize()
-        return mark.place(guide, vm.windowToCanvas(vm.windowSize / 2f), activeMainBrushSizePx, w, h)
+        return mark.place(guide, vm.windowToCanvas(vm.windowSize / 2f), activeMainBrushSizePx, w, h, clearPx())
     }
     fun addToCanvas(mark: Haraka) {
         if (addingMark) return
@@ -615,7 +622,8 @@ fun ProKhatStudioHost(vm: CanvasViewModel, session: CanvasSession, available: Bo
                             harakatGhosts = harakatGhosts.filterNot { it.instanceId == ghost.instanceId }
                             selectedGhostId = null
                         },
-                        guideTaps = guideTaps
+                        guideTaps = guideTaps,
+                        clearPx = ::clearPx
                     ) }
                 }
             }

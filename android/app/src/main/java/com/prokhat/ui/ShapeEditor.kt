@@ -242,7 +242,7 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                 vm.refresh()
                 // else transform would take only what is selected of it
                 if (vm.hasSelection) vm.clearSelection()
-                vm.toggleTransform()
+                vm.toggleTransform(io.github.artcraftandroid.procraft.core.TransformKind.UNIFORM)
                 close()
             } else if (exit) close()
         }
@@ -321,7 +321,7 @@ internal fun ShapeEditor(vm: CanvasViewModel, session: CanvasSession, guides: Li
                             )
                             Column(Modifier.width(204.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(10.dp),
                                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Text("${d.mesh.faces.size} regions  ·  ${d.layer.cells.size} filled",
+                                Text("${d.mesh.faces.size.let { if (it == 1) "1 region" else "$it regions" }}  ·  ${d.layer.cells.size} filled",
                                     style=MaterialTheme.typography.labelMedium,color=Color(0xff9acee2))
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                     Action("Merge", tool==BuilderTool.MERGE) { tool=BuilderTool.MERGE }

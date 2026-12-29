@@ -99,6 +99,19 @@ class HarakaPlaceTest {
         assertEquals(Offset(500f, 500f), mark.place(null, null, 42f, 1000, 1000).centre)
     }
 
+    /** Beside a fine pen a mark came in smaller than its own handles; a guide's size is the user's own. */
+    @Test fun aNewMarkIsNeverTooSmallToSee() {
+        val mark = marks.first()
+        val seen = clearMarkPx(Offset(1000f, 1000f), Offset(1000f, 1266f), 2048, 2048)
+        assertEquals(266f, seen, 0f)
+        assertEquals(266f, mark.place(null, null, 11f, 2048, 2048, seen).side, 0f)
+        assertEquals("zoomed in, beside the pen's letters", 192f, mark.place(null, null, 80f, 2048, 2048, 30f).side, 0f)
+        val guide = PlacedHarakatGhost(mark = mark, scalePx = 60f)
+        assertEquals(60f, mark.place(guide, null, 11f, 2048, 2048, seen).side, 0f)
+        assertEquals("half of a small canvas", 100f, clearMarkPx(Offset.Zero, Offset(900f, 0f), 200, 400), 0f)
+        assertEquals(0f, clearMarkPx(null, Offset.Zero, 200, 400), 0f)
+    }
+
     @Test fun outlinesFollowTheMarkAsClosedRings() {
         for (mark in marks) {
             val at = MarkPlace(Offset(200f, 200f), 300f, 20f)

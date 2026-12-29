@@ -133,7 +133,9 @@ fun HarakatGuidePanel(
     onDuplicateGhost: (PlacedHarakatGhost) -> Unit = {},
     onDeleteGhost: (PlacedHarakatGhost) -> Unit = {},
     /** How many taps guides have had: another on the one selected shows its mark again. */
-    guideTaps: Int = 0
+    guideTaps: Int = 0,
+    /** The canvas pixels a new guide needs to show clearly, as the canvas is seen now. */
+    clearPx: () -> Float = { 0f }
 ) {
     val assets = LocalContext.current.assets
     val catalog = remember { harakatCatalog(assets) }
@@ -306,7 +308,7 @@ fun HarakatGuidePanel(
                                     onPlaceGhostGuide(
                                         PlacedHarakatGhost(
                                             mark = selectedMark,
-                                            scalePx = newMarkSide(activeMainQalamPx)
+                                            scalePx = newMarkSide(activeMainQalamPx, clearPx())
                                         )
                                     )
                                 },

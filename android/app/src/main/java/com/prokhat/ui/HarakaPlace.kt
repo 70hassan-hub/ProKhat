@@ -22,8 +22,24 @@ internal data class MarkPlace(val centre: Offset, val side: Float, val degrees: 
 /** A mark as painted: straight RGBA8, its top left at ([x], [y]) on the canvas. */
 internal class MarkPicture(val image: ThumbnailImage, val x: Int, val y: Int)
 
-/** The longer side a new mark or guide starts at, beside letters of this pen. */
-internal fun newMarkSide(qalamPx: Float) = (qalamPx * 2.4f).coerceIn(48f, 220f)
+/**
+ * The longer side a new mark or guide starts at: beside letters of this pen, but no less than [clearPx],
+ * the canvas pixels that show it clearly. Beside a fine pen it was lost under its own handles.
+ */
+internal fun newMarkSide(qalamPx: Float, clearPx: Float = 0f) = maxOf((qalamPx * 2.4f).coerceIn(48f, 220f), clearPx)
+
+/** How much of the window a new mark takes at least, in dp. */
+internal const val CLEAR_MARK_DP = 130f
+
+/**
+ * The pixels of a [w] by [h] canvas under [CLEAR_MARK_DP] of the window, where the window's points [a] and
+ * [b], that far apart, are on the canvas; no more than half of the canvas, nor any where that isn't known.
+ */
+internal fun clearMarkPx(a: Offset?, b: Offset?, w: Int, h: Int): Float {
+    if (a == null || b == null) return 0f
+    val px = (b - a).getDistance()
+    return if (px.isFinite()) px.coerceAtMost(minOf(w, h) / 2f) else 0f
+}
 
 /** The guide [mark] is put in place by: the selected one, else the last placed, never another mark's. */
 internal fun List<PlacedHarakatGhost>.guideFor(mark: Haraka, selectedId: String?): PlacedHarakatGhost? {
@@ -59,13 +75,13 @@ internal fun PlacedHarakatGhost.another(w: Float, h: Float): PlacedHarakatGhost 
 
 /**
  * Where the mark goes on a [w] by [h] canvas: as its [guide] has it, else in the middle of what is
- * [seen] of the canvas. All of it is kept on the canvas, what is past the edge being lost for good.
+ * [seen] of the canvas, [clearPx] big at least. All of it is kept on the canvas, what is past the edge being lost for good.
  */
-internal fun Haraka.place(guide: PlacedHarakatGhost?, seen: Offset?, qalamPx: Float, w: Int, h: Int): MarkPlace {
+internal fun Haraka.place(guide: PlacedHarakatGhost?, seen: Offset?, qalamPx: Float, w: Int, h: Int, clearPx: Float = 0f): MarkPlace {
     val asked = if (guide != null) {
         MarkPlace(Offset(guide.xFraction * w, guide.yFraction * h), guide.scalePx, guide.rotationDeg)
     } else {
-        MarkPlace(seen ?: Offset(w / 2f, h / 2f), newMarkSide(qalamPx))
+        MarkPlace(seen ?: Offset(w / 2f, h / 2f), newMarkSide(qalamPx, clearPx))
     }
     val edge = rings(Offset.Zero, asked.side, asked.degrees).flatten()
     val left = edge.minOf { it.x }
