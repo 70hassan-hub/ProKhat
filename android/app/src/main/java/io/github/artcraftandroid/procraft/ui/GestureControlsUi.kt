@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -254,7 +255,7 @@ private fun DelayRow(seconds: Float, enabled: Boolean, onChange: (Float) -> Unit
     val span = GestureSettings.MAX_DELAY_S - GestureSettings.MIN_DELAY_S
     val fraction = ((seconds - GestureSettings.MIN_DELAY_S) / span).coerceIn(0f, 1f)
     val now by rememberUpdatedState(fraction)
-    val hold = remember { SliderHold() }
+    val hold = LocalSliderHold.current
     Row(Modifier.fillMaxWidth().height(50.dp).padding(start = 28.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tr("Delay"), color = Ink, fontSize = 15.sp, modifier = Modifier.width(74.dp))
         Box(
@@ -290,6 +291,10 @@ private fun DelayRow(seconds: Float, enabled: Boolean, onChange: (Float) -> Unit
                     }
                 },
         )
-        Text(tr("{0}s", "%.2f".format(seconds)), color = Ink, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp))
+        // (as wide whatever it says, or the bar's end would move under the finger)
+        Text(
+            tr("{0}s", "%.2f".format(seconds)), color = Ink, fontSize = 15.sp, maxLines = 1, softWrap = false,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.padding(start = 16.dp).widthIn(min = 40.dp),
+        )
     }
 }

@@ -1292,6 +1292,7 @@ internal fun StudioSlider(
     val typed = typedNumber(shown, most)
     var typing by remember { mutableStateOf(false) }
     var pill by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val hold = LocalSliderHold.current
     Column(Modifier.fillMaxWidth().height(55.dp)) {
         // the name and value 2 below the top half's middle
         Row(Modifier.offset(y = 2.dp).fillMaxWidth().height(28.dp).padding(start = 10.dp, end = 3.5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1309,7 +1310,7 @@ internal fun StudioSlider(
             }
         }
         Box(
-            Modifier.fillMaxWidth().height(20.dp).padding(start = 10.dp, end = 10.5.dp).pointerInput(both, enabled) {
+            Modifier.fillMaxWidth().height(20.dp).padding(start = 10.dp, end = 10.5.dp).pointerInput(both, enabled, hold) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     // (a list still gliding takes the touch that stops it; the knob is held all the same)
@@ -1323,28 +1324,40 @@ internal fun StudioSlider(
                     val pen = down.type == PointerType.Stylus || down.type == PointerType.Eraser
                     val fromKnob = (down.position - knob).getDistance().toDp().value
                     var owner = listSliderTouch(fromKnob, pen, 0f, 0f)
-                    if (owner == ListSliderTouch.SLIDER) down.consume() else if (down.isConsumed) return@awaitEachGesture
+                    if (owner != ListSliderTouch.SLIDER && down.isConsumed) return@awaitEachGesture
+                    // one slider is held at a time, the list still meanwhile; a pen takes it from a finger
+                    var over = false
+                    val letGo = { over = true }
+                    if (owner == ListSliderTouch.SLIDER) {
+                        if (!hold.take(pen, letGo)) return@awaitEachGesture
+                        down.consume()
+                    }
                     var last = down.position.x
                     var v = current
-                    while (true) {
-                        val ev = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ev.pressed) break
-                        if (owner == ListSliderTouch.UNDECIDED) {
-                            val moved = ev.position - down.position
-                            owner = listSliderTouch(fromKnob, pen, moved.x.toDp().value, moved.y.toDp().value)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ev.pressed || over) break
+                            if (owner == ListSliderTouch.UNDECIDED) {
+                                val moved = ev.position - down.position
+                                owner = listSliderTouch(fromKnob, pen, moved.x.toDp().value, moved.y.toDp().value)
+                                if (owner == ListSliderTouch.SLIDER && !hold.take(pen, letGo)) break
+                            }
+                            // the list's: it scrolls, the slider as it was
+                            if (owner == ListSliderTouch.LIST) break
+                            if (owner == ListSliderTouch.UNDECIDED) {
+                                // (once the list scrolls with it, it is the list's: taken back, both moved)
+                                if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }) break
+                                continue
+                            }
+                            // relative: the knob follows the drag, as far as it travels
+                            v = (v + (ev.position.x - last) / travel * span).coerceIn(if (both) -1f else 0f, 1f)
+                            last = ev.position.x
+                            change(v)
+                            ev.consume()
                         }
-                        // the list's: it scrolls, the slider as it was
-                        if (owner == ListSliderTouch.LIST) break
-                        if (owner == ListSliderTouch.UNDECIDED) {
-                            // (once the list scrolls with it, it is the list's: taken back, both moved)
-                            if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }) break
-                            continue
-                        }
-                        // relative: the knob follows the drag, as far as it travels
-                        v = (v + (ev.position.x - last) / travel * span).coerceIn(if (both) -1f else 0f, 1f)
-                        last = ev.position.x
-                        change(v)
-                        ev.consume()
+                    } finally {
+                        hold.free(letGo)
                     }
                 }
             }.drawBehind {

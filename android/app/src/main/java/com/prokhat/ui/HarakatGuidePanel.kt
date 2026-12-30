@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlin.math.roundToInt
-import io.github.artcraftandroid.procraft.ui.SliderHold
 
 data class PlacedHarakatGhost(
     val instanceId: String = UUID.randomUUID().toString().take(8),
@@ -208,12 +207,11 @@ fun HarakatGuidePanel(
         color = Color(0xFF1A1D26),
         tonalElevation = 8.dp
     ) {
-        val sliderHold = remember { SliderHold() }
-        CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .steadyScroll(sliderHold),
+                    .steadyScroll(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -407,7 +405,7 @@ fun HarakatGuidePanel(
                     Text("Edit as shape · حرّر كشكل", textAlign = TextAlign.Center)
                 }
             }
-        } }
+        }
     }
 }
 

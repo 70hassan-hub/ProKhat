@@ -5,14 +5,19 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
-/** Which of a list's sliders is held: one at a time. A pen takes the hold from a finger, nothing else takes it. */
+/** Which slider is held: one at a time. A pen takes the hold from a finger, nothing else takes it. */
 internal class SliderHold {
     private var letGo by mutableStateOf<(() -> Unit)?>(null)
     private var byPen = false
@@ -36,6 +41,9 @@ internal class SliderHold {
     }
 }
 
+/** The app's one hold: its sliders share it, and its lists stand still meanwhile. */
+internal val LocalSliderHold = staticCompositionLocalOf { SliderHold() }
+
 /** Room round the knob's middle where a touch holds it at once, whichever way it then goes. */
 private val KNOB_REACH = 24.dp
 
@@ -49,7 +57,8 @@ private fun goesAlong(gone: Offset, least: Float) = abs(gone.x) > least && abs(g
  * as much as it goes itself; off it, one along the track takes the knob there, one across it is the
  * list's, and a tap sets it. (Waiting to see which way it went lost it to the list whenever a pen went a
  * little up or down as it set off.) [slide] is given where along the slider the knob's middle is wanted,
- * [done] follows the last of them, and [holding] says as it is held and let go.
+ * [done] follows the last of them, and [holding] says as it is held and let go. A pen landing while a
+ * finger or the hand is on the slider goes on in its place.
  */
 internal suspend fun PointerInputScope.slideInList(
     hold: SliderHold,
@@ -58,13 +67,35 @@ internal suspend fun PointerInputScope.slideInList(
     done: () -> Unit,
     holding: (Boolean) -> Unit = {},
 ) = awaitEachGesture {
-    val down = awaitFirstDown(requireUnconsumed = false)
-    val pen = down.type == PointerType.Stylus || down.type == PointerType.Eraser
+    var down: PointerInputChange? = awaitFirstDown(requireUnconsumed = false)
+    while (down != null) down = follow(down, hold, knob, slide, done, holding) ?: if (down.byPen) null else awaitPen()
+}
+
+private val PointerInputChange.byPen get() = type == PointerType.Stylus || type == PointerType.Eraser
+
+private fun PointerEvent.pen() = changes.firstOrNull { it.byPen && it.changedToDownIgnoreConsumed() }
+
+/** A pen that lands before every touch here is up. */
+private suspend fun AwaitPointerEventScope.awaitPen(): PointerInputChange? {
+    while (currentEvent.changes.any { it.pressed }) awaitPointerEvent().pen()?.let { return it }
+    return null
+}
+
+/** Follows the touch of [down] till it ends, or gives the pen that landed instead. */
+private suspend fun AwaitPointerEventScope.follow(
+    down: PointerInputChange,
+    hold: SliderHold,
+    knob: () -> Offset,
+    slide: (x: Float) -> Unit,
+    done: () -> Unit,
+    holding: (Boolean) -> Unit,
+): PointerInputChange? {
+    val pen = down.byPen
     val away = knob() - down.position
     val reach = KNOB_REACH.toPx()
     val onKnob = abs(away.x) <= reach && abs(away.y) <= reach
     // (a list still gliding takes the touch that stops it; the knob is held all the same)
-    if (down.isConsumed && !onKnob) return@awaitEachGesture
+    if (down.isConsumed && !onKnob) return null
     var mine = false
     var over = false
     var changed = false
@@ -83,35 +114,37 @@ internal suspend fun PointerInputScope.slideInList(
     }
     try {
         if (onKnob) {
-            if (!take()) return@awaitEachGesture
+            if (!take()) return null
             down.consume()
         }
         while (true) {
-            val at = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            val event = awaitPointerEvent()
+            if (!pen) event.pen()?.let { return it }
+            val at = event.changes.firstOrNull { it.id == down.id } ?: return null
             // (a pen took another slider meanwhile)
-            if (over) break
+            if (over) return null
             if (!mine) {
                 // the list's, or cancelled as a palm's is, or another slider is held
-                if (at.isConsumed || hold.refuses(pen)) break
+                if (at.isConsumed || hold.refuses(pen)) return null
                 val gone = at.position - down.position
                 val along = goesAlong(gone, ALONG_AT.toPx())
-                if (!along && gone.getDistance() > viewConfiguration.touchSlop) break
+                if (!along && gone.getDistance() > viewConfiguration.touchSlop) return null
                 if (!at.pressed) {
                     at.consume()
                     changed = true
                     slide(at.position.x)
-                    break
+                    return null
                 }
                 if (!along) {
                     // (the list, round it, hears of a move after it)
-                    if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }) break
+                    if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }) return null
                     continue
                 }
-                if (!take()) break
+                if (!take()) return null
             }
             if (!at.pressed) {
                 at.consume()
-                break
+                return null
             }
             if (at.position.x != at.previousPosition.x) {
                 changed = true

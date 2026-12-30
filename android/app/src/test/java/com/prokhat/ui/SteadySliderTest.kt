@@ -1,6 +1,10 @@
 package com.prokhat.ui
 
 import android.app.Application
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
@@ -24,6 +28,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.artcraftandroid.procraft.ui.ActivityKnown
 import io.github.artcraftandroid.procraft.ui.ProCraftTheme
+import io.github.artcraftandroid.procraft.ui.LocalSliderHold
 import io.github.artcraftandroid.procraft.ui.SliderHold
 import io.github.artcraftandroid.procraft.ui.slideInList
 import kotlinx.coroutines.runBlocking
@@ -144,8 +149,9 @@ class SteadySliderTest {
         var large by mutableFloatStateOf(1f)
         val sets = mutableStateOf(StudioBrushes.at(defaultCalligraphyBrushSets(), pen.id))
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, large)) {
-                ProCraftTheme {
+            // (the theme sets its own size of text: inside it)
+            ProCraftTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, large)) {
                     // (its narrowest settings)
                     Box(Modifier.padding(start = 60.dp)) {
                         ArabicCalligraphyBrushStudioScreen(sets.value.sets, sets.value.pen, { sets.value = sets.value.copy(sets = it) },
@@ -317,6 +323,58 @@ class SteadySliderTest {
         compose.mainClock.advanceTimeBy(500)
         assertEquals(stopped, scroll.value)
         assertEquals(1, done)
+        // and the list goes on scrolling after it
+        compose.mainClock.autoAdvance = true
+        touch { swipe(Offset(300f, 500f), Offset(300f, 200f), 200) }
+        assertTrue("${scroll.value}", scroll.value > stopped + 100)
+    }
+
+    /** A hand and a pen in the one stream of touches, as [touch] can't say. */
+    private fun send(action: Int, vararg at: Triple<Int, Int, Offset>) {
+        compose.runOnUiThread {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, at.size,
+                Array(at.size) { i -> MotionEvent.PointerProperties().apply { id = at[i].first; toolType = at[i].second } },
+                Array(at.size) { i -> MotionEvent.PointerCoords().apply { x = at[i].third.x; y = at[i].third.y; pressure = 1f; size = 1f } },
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_STYLUS, 0)
+            compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0).dispatchTouchEvent(event)
+            event.recycle()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aPenTakesTheSliderAHandRestsOn() {
+        list()
+        val finger = MotionEvent.TOOL_TYPE_FINGER
+        val pen = MotionEvent.TOOL_TYPE_STYLUS
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        // resting on the track, on the knob, and having gone past being a tap
+        for ((i, rest) in listOf(Offset(500f, 48f), Offset(310f, 48f), Offset(500f, 90f)).withIndex()) {
+            compose.runOnIdle { at = .5f }
+            compose.waitForIdle()
+            send(MotionEvent.ACTION_DOWN, Triple(0, finger, Offset(rest.x, 48f)))
+            send(MotionEvent.ACTION_MOVE, Triple(0, finger, rest))
+            send(MotionEvent.ACTION_POINTER_DOWN or second, Triple(0, finger, rest), Triple(1, pen, Offset(300f, 48f)))
+            for (k in 1..6) send(MotionEvent.ACTION_MOVE, Triple(0, finger, rest + Offset(0f, k * 4f)), Triple(1, pen, Offset(300f + k * 20f, 48f + k * 5f)))
+            assertEquals("$rest", .7f, at, .02f)
+            assertEquals(0, scroll.value)
+            send(MotionEvent.ACTION_POINTER_UP or second, Triple(0, finger, rest + Offset(0f, 24f)), Triple(1, pen, Offset(420f, 78f)))
+            send(MotionEvent.ACTION_UP, Triple(0, finger, rest + Offset(0f, 24f)))
+            assertEquals("$rest", .7f, at, .02f)
+            assertEquals(i + 1, done)
+        }
+    }
+
+    /** All the app's sliders and lists go by one hold, without being told of it. */
+    @Test fun theyShareOneHold() {
+        val seen = mutableListOf<SliderHold>()
+        compose.setContent {
+            seen += LocalSliderHold.current
+            androidx.compose.ui.window.Popup { seen += LocalSliderHold.current }
+        }
+        compose.waitForIdle()
+        assertEquals(1, seen.distinct().size)
+        assertFalse(seen.first().held)
     }
 
     @Test fun aPenTakesTheHoldFromAFinger() {

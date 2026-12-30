@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import com.prokhat.input.StylusAction
 import kotlin.math.pow
 import kotlin.math.roundToLong
-import io.github.artcraftandroid.procraft.ui.SliderHold
 
 data class MPencilPrefs(
     val pressureGamma: Float = 1.0f,
@@ -48,12 +47,11 @@ fun MPencilPreferencesScreen(
     onPrefsChange: (MPencilPrefs) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sliderHold = remember { SliderHold() }
-    CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF14161B))
-            .steadyScroll(sliderHold)
+            .steadyScroll()
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -186,7 +184,7 @@ fun MPencilPreferencesScreen(
                 )
             }
         }
-    } }
+    }
 }
 
 @Composable

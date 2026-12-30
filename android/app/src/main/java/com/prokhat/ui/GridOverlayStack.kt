@@ -49,7 +49,6 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
-import io.github.artcraftandroid.procraft.ui.SliderHold
 
 private const val STACK_PHI = 1.618034f
 
@@ -1316,11 +1315,10 @@ fun GridOverlayStackPanel(
         color = Color(0xFF1A1C22),
         tonalElevation = 8.dp
     ) {
-        val sliderHold = remember { SliderHold() }
-        CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(
+        Column(
             modifier = Modifier
                 .padding(20.dp)
-                .steadyScroll(sliderHold),
+                .steadyScroll(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1713,7 +1711,7 @@ fun GridOverlayStackPanel(
             FilledTonalButton(onClick = { naming = true }, enabled = layers.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text("Save to My grids  ·  حفظ في شبكاتي")
             }
-        } }
+        }
     }
 }
 

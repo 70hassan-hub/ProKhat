@@ -18,19 +18,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.artcraftandroid.procraft.ui.SliderHold
+import io.github.artcraftandroid.procraft.ui.LocalSliderHold
 import io.github.artcraftandroid.procraft.ui.slideInList
-
-/** Which slider of the settings around it is held: they stand still meanwhile. */
-internal val LocalSliderHold = staticCompositionLocalOf<SliderHold?> { null }
 
 /**
  * Settings that scroll, but never while one of their sliders is held (under a hand resting on them the
  * list slid away from the pen), and without stretching at their ends.
  */
 @Composable
-internal fun Modifier.steadyScroll(hold: SliderHold): Modifier =
-    verticalScroll(rememberScrollState(), overscrollEffect = null, enabled = !hold.held)
+internal fun Modifier.steadyScroll(): Modifier =
+    verticalScroll(rememberScrollState(), overscrollEffect = null, enabled = !LocalSliderHold.current.held)
 
 /** The knob's own half: its middle goes from this to as much before the end. */
 private val KNOB_HALF = 2.dp
@@ -64,8 +61,7 @@ internal fun SteadySlider(
     val range by rememberUpdatedState(valueRange)
     val change by rememberUpdatedState(onValueChange)
     val done by rememberUpdatedState(onValueChangeFinished)
-    val own = remember { SliderHold() }
-    val hold = LocalSliderHold.current ?: own
+    val hold = LocalSliderHold.current
     val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
     val touches = remember { MutableInteractionSource() }
     Box(modifier) {

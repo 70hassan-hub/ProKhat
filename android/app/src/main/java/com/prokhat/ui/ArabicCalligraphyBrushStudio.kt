@@ -48,7 +48,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
-import io.github.artcraftandroid.procraft.ui.SliderHold
+import io.github.artcraftandroid.procraft.ui.LocalSliderHold
 
 const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
 
@@ -250,7 +250,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
     val release by rememberUpdatedState(onHold)
     DisposableEffect(Unit) { onDispose { release(null) } }
     val across = rememberScrollState()
-    val sliderHold = remember { SliderHold() }
+    val sliderHold = LocalSliderHold.current
     val scope = rememberCoroutineScope()
 
     var showNewSetDialog by remember { mutableStateOf(false) }
@@ -596,12 +596,12 @@ internal fun ArabicCalligraphyBrushStudioScreen(
                         .background(Color(0xFF10131C))
                 )
                 Spacer(Modifier.height(14.dp))
-                CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(
+                Column(
                     modifier = Modifier
                         .testTag("brush settings")
                         .weight(1f)
                         .fillMaxWidth()
-                        .steadyScroll(sliderHold),
+                        .steadyScroll(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(Modifier.fillMaxWidth()) {
@@ -702,7 +702,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
                         onHold(editingBrush.id to "Paper Grain")
                         updateBrushInCurrentSet(editingBrush.copy(paperGrain = it))
                     }
-                } }
+                }
                 }
             }
         }

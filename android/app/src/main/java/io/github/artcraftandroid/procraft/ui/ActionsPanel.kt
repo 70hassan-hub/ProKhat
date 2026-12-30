@@ -952,7 +952,8 @@ fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
                     when (row) {
                         is PanelRow.Text -> Text(row.text, color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
-                        is PanelRow.Slider -> PanelSliderRow(row) { vm.touchPluginPanel(i, it) }
+                        // (let go as the plugin changes the panel, the row here may be another)
+                        is PanelRow.Slider -> PanelSliderRow(row) { if (vm.pluginPanel?.rows?.getOrNull(i) == row) vm.touchPluginPanel(i, it) }
                         is PanelRow.Switch -> ActionRowView(Toggle(row.label, row.on) { vm.touchPluginPanel(i, if (it) 1f else 0f) })
                         is PanelRow.Choice -> PanelChoiceRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Button -> PluginActionRow(row.label) { vm.touchPluginPanel(i, 1f) }
@@ -1309,7 +1310,7 @@ private fun SlideRow(row: Slide) {
     val change by rememberUpdatedState(row.onChange)
     val done by rememberUpdatedState(row.onDone)
     val now by rememberUpdatedState(row.fraction.coerceIn(0f, 1f))
-    val hold = remember { SliderHold() }
+    val hold = LocalSliderHold.current
     Box(
         Modifier.fillMaxWidth().height(row.tall)
             .pointerInput(hold) {

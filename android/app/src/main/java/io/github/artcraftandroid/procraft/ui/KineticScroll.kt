@@ -65,9 +65,10 @@ internal fun rememberScrollEdges(orientation: Orientation = Orientation.Vertical
     return remember(orientation, density) { ScrollEdges(orientation, density) }
 }
 
+/** Standing still while a slider is held: a hand resting on the list moved it away from the pen. */
 @Composable
 internal fun Modifier.kineticVerticalScroll(state: ScrollState): Modifier =
-    verticalScroll(state, overscrollEffect = rememberScrollEdges(), flingBehavior = rememberScrollFling())
+    verticalScroll(state, enabled = !LocalSliderHold.current.held, overscrollEffect = rememberScrollEdges(), flingBehavior = rememberScrollFling())
 
 @Composable
 internal fun Modifier.kineticHorizontalScroll(state: ScrollState): Modifier =
