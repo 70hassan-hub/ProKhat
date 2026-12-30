@@ -73,6 +73,23 @@ class InsertPickerTest {
     }
 
     @Test
+    fun aPhotoTakenAfterAnotherLeavesTheFirst() {
+        val host = Robolectric.buildActivity(Host::class.java).setup().get()
+        val shot = File(host.cacheDir, "exports/camera.jpg")
+        for (photo in listOf("first", "second")) {
+            android.os.SystemClock.sleep(2000)
+            host.picker.open(ask(InsertFrom.CAMERA))
+            val asked = shadowOf(host).nextStartedActivityForResult
+            assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, asked.intent.action)
+            shot.writeText(photo)
+            host.activityResultRegistry.dispatchResult(asked.requestCode, Activity.RESULT_OK, null)
+            Thread.sleep(5)
+        }
+        val photos = host.came.map { (uri, _) -> host.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+        assertEquals(listOf("first", "second"), photos)
+    }
+
+    @Test
     fun nothingPickedInsertsNothing() {
         val host = Robolectric.buildActivity(Host::class.java).setup().get()
         host.picker.open(ask(InsertFrom.FILE))
