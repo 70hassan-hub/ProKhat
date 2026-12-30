@@ -359,9 +359,17 @@ class SteadySliderTest {
             assertEquals("$rest", .7f, at, .02f)
             assertEquals(0, scroll.value)
             send(MotionEvent.ACTION_POINTER_UP or second, Triple(0, finger, rest + Offset(0f, 24f)), Triple(1, pen, Offset(420f, 78f)))
-            send(MotionEvent.ACTION_UP, Triple(0, finger, rest + Offset(0f, 24f)))
             assertEquals("$rest", .7f, at, .02f)
-            assertEquals(i + 1, done)
+            assertEquals(2 * i + 1, done)
+            // and again, the hand still there
+            val hand = Triple(0, finger, rest + Offset(0f, 24f))
+            send(MotionEvent.ACTION_POINTER_DOWN or second, hand, Triple(1, pen, Offset(420f, 48f)))
+            for (k in 1..6) send(MotionEvent.ACTION_MOVE, hand, Triple(1, pen, Offset(420f - k * 10f, 48f + k * 5f)))
+            send(MotionEvent.ACTION_POINTER_UP or second, hand, Triple(1, pen, Offset(360f, 78f)))
+            send(MotionEvent.ACTION_UP, hand)
+            assertEquals("$rest", .6f, at, .02f)
+            assertEquals(2 * i + 2, done)
+            assertEquals(0, scroll.value)
         }
     }
 

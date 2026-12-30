@@ -66,14 +66,23 @@ internal suspend fun PointerInputScope.slideInList(
     slide: (x: Float) -> Unit,
     done: () -> Unit,
     holding: (Boolean) -> Unit = {},
-) = awaitEachGesture {
+) = eachTouch { follow(it, hold, knob, slide, done, holding) }
+
+/**
+ * Has [follow] follow one touch after another, each till it ends, or till it gives the pen that landed
+ * meanwhile. While others are still down (a hand resting on the slider) a pen is followed all the same,
+ * as often as it lands.
+ */
+internal suspend fun PointerInputScope.eachTouch(follow: suspend AwaitPointerEventScope.(PointerInputChange) -> PointerInputChange?) = awaitEachGesture {
+    // (a list still gliding has taken the touch that stops it)
     var down: PointerInputChange? = awaitFirstDown(requireUnconsumed = false)
-    while (down != null) down = follow(down, hold, knob, slide, done, holding) ?: if (down.byPen) null else awaitPen()
+    while (down != null) down = follow(down) ?: awaitPen()
 }
 
-private val PointerInputChange.byPen get() = type == PointerType.Stylus || type == PointerType.Eraser
+internal val PointerInputChange.byPen get() = type == PointerType.Stylus || type == PointerType.Eraser
 
-private fun PointerEvent.pen() = changes.firstOrNull { it.byPen && it.changedToDownIgnoreConsumed() }
+/** The pen that lands with this, if one does. */
+internal fun PointerEvent.pen() = changes.firstOrNull { it.byPen && it.changedToDownIgnoreConsumed() }
 
 /** A pen that lands before every touch here is up. */
 private suspend fun AwaitPointerEventScope.awaitPen(): PointerInputChange? {
