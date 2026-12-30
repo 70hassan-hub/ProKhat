@@ -9591,17 +9591,48 @@ impl Canvas {
         let steps = self.undo.iter().chain(&self.redo);
         let hidden: HashSet<LayerId> =
             steps.filter_map(|s| s.doc.as_ref()).flat_map(|d| d.layer_ids()).filter(|id| !shown.contains(id)).collect();
-        let whole = u64::from(self.width) * u64::from(self.height) * 4;
-        let packed = |id| self.parked.get(id).map_or(0, |p| p.lz4.len() as u64);
-        hidden.iter().map(|id| if self.layers.contains_key(id) { whole } else { packed(id) }).sum()
+        hidden.into_iter().map(|id| self.held_bytes(id)).sum()
+    }
+
+    /// What `layer` takes, bytes: its texture, or its pixels kept compressed.
+    fn held_bytes(&self, layer: LayerId) -> u64 {
+        if self.layers.contains_key(&layer) {
+            return u64::from(self.width) * u64::from(self.height) * 4;
+        }
+        self.parked.get(&layer).map_or(0, |p| p.lz4.len() as u64)
     }
 
     /// Layers the document has let go of, whole ones, stay for the history to bring back: past
-    /// `most` bytes of them the oldest steps go, but never the nearest [`SURE_UNDO`].
+    /// `most` bytes of them the oldest steps go, but never the nearest [`SURE_UNDO`], nor any whose
+    /// going would free nothing (the layers held by those nearest, or by redo).
     fn trim_hidden(&mut self, doc: &Document, most: u64) {
-        while self.undo.len() > SURE_UNDO && self.hidden_bytes(doc) > most {
-            let dropped = self.undo.remove(0);
-            self.keep_spare_snapshot(dropped);
+        let Some(sure) = self.undo.len().checked_sub(SURE_UNDO).filter(|&s| s > 0) else { return };
+        let mut over = self.hidden_bytes(doc).saturating_sub(most);
+        if over == 0 {
+            return;
+        }
+        // the last step holding each, so what goes with it
+        let mut last: HashMap<LayerId, usize> = HashMap::new();
+        for (i, step) in self.undo.iter().enumerate() {
+            last.extend(step.doc.iter().flat_map(|d| d.layer_ids()).map(|id| (id, i)));
+        }
+        for id in doc.layer_ids().chain(self.redo.iter().filter_map(|s| s.doc.as_ref()).flat_map(|d| d.layer_ids())) {
+            last.remove(&id);
+        }
+        let mut freed: Vec<(usize, LayerId)> =
+            last.into_iter().filter(|&(_, i)| i < sure).map(|(id, i)| (i, id)).collect();
+        freed.sort_unstable_by_key(|&(i, _)| i);
+        let mut gone = 0;
+        for (i, id) in freed {
+            if over == 0 {
+                break;
+            }
+            over = over.saturating_sub(self.held_bytes(id));
+            gone = i + 1;
+        }
+        let dropped: Vec<Step> = self.undo.drain(..gone).collect();
+        for step in dropped {
+            self.keep_spare_snapshot(step);
         }
     }
 
@@ -21501,10 +21532,43 @@ mod tests {
         assert_eq!(canvas.hidden_bytes(&doc), 80 * one);
         assert!((159..=161).contains(&canvas.undo_steps()), "{}", canvas.undo_steps());
         canvas.trim_hidden(&doc, 0);
-        assert_eq!(canvas.undo_steps(), SURE_UNDO);
+        assert!((SURE_UNDO..=SURE_UNDO + 1).contains(&canvas.undo_steps()), "{}", canvas.undo_steps());
         canvas.undo();
         canvas.render(&gpu, &mut doc, None);
         assert_eq!(doc.layers().len(), 2);
+    }
+
+    /// Layers let go of by the newest step, or held by redo alone, can't be freed by dropping old
+    /// steps: none is dropped for them.
+    #[test]
+    fn steps_whose_going_frees_nothing_stay() {
+        use procraft_engine::document::Document;
+        use procraft_engine::stroke::Stamp;
+        let Ok(gpu) = Gpu::headless() else { return };
+        let stamp = Stamp::round(procraft_engine::geom::Vec2::new(8.0, 8.0), 8.0, 1.0);
+        let mut doc = Document::new(16, 16);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let below = doc.current();
+        let layer = doc.add_layer();
+        for _ in 0..150 {
+            canvas.begin_stroke(layer, StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0));
+            canvas.add_stamps(&[stamp]);
+            canvas.end_stroke();
+            canvas.render(&gpu, &mut doc, None);
+        }
+        let before = doc.clone();
+        canvas.merge_down(layer, below, before, None);
+        assert!(doc.finish_merge_down(layer));
+        canvas.render(&gpu, &mut doc, None);
+        assert_eq!(canvas.undo_steps(), 151);
+        assert_eq!(canvas.hidden_bytes(&doc), 16 * 16 * 4);
+        canvas.trim_hidden(&doc, 0);
+        assert_eq!(canvas.undo_steps(), 151);
+        for _ in 0..151 {
+            canvas.undo();
+            canvas.render(&gpu, &mut doc, None);
+        }
+        assert_eq!((canvas.undo_steps(), doc.layers().len()), (0, 2));
     }
 
     /// How far two pictures differ: the most any channel does, and how many channels differ at all.

@@ -14,6 +14,19 @@ class GridEdgesPenLeanTest {
         }
     }
 
+    @Test fun aSideMovedLeavesTheOneAcrossFromIt() {
+        val grid = defaultLayerFor(GridOverlayType.MODULAR)
+        for ((left, right) in listOf(1200f to 200f, 1750f to -50f, 100f to 100f, -900f to 0f)) {
+            var layer = grid.withEdges(GridEdges(left, 100f, right, 100f), page)
+            val kept = layer.edges(page).left
+            for (asked in listOf(-500f, -100f, 300f, 700f, 840f)) {
+                val edges = layer.edges(page)
+                layer = layer.withEdges(edges.copy(right = sideWithin(asked, edges.left, page.width)), page)
+                assertEquals("$left $right $asked", kept, layer.edges(page).left, 1f)
+            }
+        }
+    }
+
     @Test fun onlyAGridPastThePageIsDrawnThere() {
         val grid = defaultLayerFor(GridOverlayType.MODULAR)
         fun past(e: GridEdges, shown: Boolean = true) = listOf(grid.withEdges(e, page).copy(visible = shown)).bleedsPast(page)

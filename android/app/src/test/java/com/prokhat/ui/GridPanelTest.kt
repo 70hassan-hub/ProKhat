@@ -106,6 +106,19 @@ class GridPanelTest {
         compose.onNodeWithText("Bleed 400 px").assertExists()
     }
 
+    @Test fun aGridMovedOnTheCanvasKeepsItsPlaceUnderTheSliders() {
+        selected = lawha.id
+        show()
+        compose.onNodeWithText("Margin · الهامش").assertExists()
+        val page = Size(2000f, 3000f)
+        compose.runOnIdle { grids.change(grids.now.map { if (it.id == lawha.id) it.withEdges(GridEdges(100f, 200f, 1100f, 1600f), page) else it }, null) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Margin · الهامش").assertDoesNotExist()
+        drag("Left · يسار", 300f)
+        val edges = grids.now[1].edges(page)
+        assertEquals(listOf(300, 200, 1100, 1600), listOf(edges.left, edges.top, edges.right, edges.bottom).map { it.roundToInt() })
+    }
+
     @Test fun theEngineGetsTheSameFrame() {
         val page = Size(2000f, 3000f)
         val grid = defaultLayerFor(GridOverlayType.MODULAR).withEdges(GridEdges(-100f, 50f, 300f, -40f), page)

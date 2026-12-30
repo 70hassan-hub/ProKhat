@@ -5692,24 +5692,32 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Whether [s]'s canvas is still being made, so nothing can be put in it: that is told. */
+    /** Whether [s]'s canvas is still being made, or can't be, so nothing can be put in it: that is told. */
     internal fun preparing(s: CanvasSession): Boolean {
         if (s.canvasMade()) return false
-        message = STILL_PREPARING
+        message = if (undrawable(s)) tr("This device's graphics can't draw the canvas.") else STILL_PREPARING
         return true
     }
 
+    /** Whether making [s]'s canvas failed. */
+    private fun undrawable(s: CanvasSession) = runCatching { s.info().error }.getOrNull() != null
+
     /**
      * Waits for [s]'s canvas, made a while after its artwork opens: a picture put in before it has
-     * nowhere to be drawn. False, told where it is still open, if it wasn't made.
+     * nowhere to be drawn. False, told where it is still open, if it wasn't made. One that failed
+     * is made again as the window comes back, so it is given a while too.
      */
     private suspend fun awaitCanvas(s: CanvasSession): Boolean {
         val made = kotlinx.coroutines.withTimeoutOrNull(INSERT_WAIT_MS) {
-            while (session === s && !s.canvasMade()) kotlinx.coroutines.delay(CANVAS_POLL_MS)
+            var failed = 0L
+            while (session === s && !s.canvasMade()) {
+                failed = if (undrawable(s)) failed + CANVAS_POLL_MS else 0L
+                if (failed > CANVAS_DRAWN_LIMIT_MS) return@withTimeoutOrNull null
+                kotlinx.coroutines.delay(CANVAS_POLL_MS)
+            }
             session === s
         }
-        if (made == null) message = STILL_PREPARING
-        return made == true
+        return made ?: !preparing(s)
     }
 
     /**
@@ -5793,6 +5801,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             refresh()
             return true
         }
+        // (one put in while this waited may be under transform: this one's starts after it)
+        if (transforming) endTransform(true)
         if (s.insertImage(image, private) == null) {
             message = noRoom()
             return false

@@ -42,21 +42,24 @@ internal class InsertPicker(private val activity: ComponentActivity, private val
     private val photo = activity.registerForActivityResult(PickVisualMedia(), ::came)
     private val apps = activity.registerForActivityResult(FromApps(), ::came)
 
-    // the camera writes its picture to a file of ours, which goes in like a photo
-    private val camera = activity.registerForActivityResult(TakePicture()) { taken -> came(if (taken) shot() else null) }
+    // the camera writes its picture to a file of ours, which goes in like a photo: under a name of
+    // its own, as it may wait for the canvas while another is taken
+    private val camera = activity.registerForActivityResult(TakePicture()) { taken ->
+        val own = File(shotFile().parentFile, "camera-${System.currentTimeMillis()}.jpg")
+        came(if (!taken) null else if (shotFile().renameTo(own)) shared(own) else shared(shotFile()))
+    }
 
     private val kept get() = activity.getSharedPreferences("insert", Context.MODE_PRIVATE)
 
-    private fun shot(): Uri {
-        val dir = File(activity.cacheDir, "exports").apply { mkdirs() }
-        return FileProvider.getUriForFile(activity, activity.packageName + ".files", File(dir, "camera.jpg"))
-    }
+    private fun shotFile() = File(File(activity.cacheDir, "exports").apply { mkdirs() }, "camera.jpg")
+
+    private fun shared(file: File) = FileProvider.getUriForFile(activity, activity.packageName + ".files", file)
 
     private fun came(uri: Uri?) {
         val from = kept.getString(FROM, null)?.let { name -> InsertFrom.entries.firstOrNull { it.name == name } }
         val ask = InsertAsk(from ?: InsertFrom.FILE, kept.getBoolean(VIDEO, true), kept.getBoolean(PRIVATE, false), kept.getString(ARTWORK, null)?.let(::File))
         openedAt = 0L
-        kept.edit { clear() }
+        // (what was asked stays until the next is: of two windows opened over each other, both answer)
         AppLog.i("ProCraft", if (uri == null) "insert: nothing picked" else "insert: a picture came")
         if (uri != null) picked(uri, ask)
     }
@@ -78,7 +81,7 @@ internal class InsertPicker(private val activity: ComponentActivity, private val
         }
         val types = if (ask.video) arrayOf("image/*", "video/*") else arrayOf("image/*")
         val opened = when (ask.from) {
-            InsertFrom.CAMERA -> camera.opens(shot())
+            InsertFrom.CAMERA -> camera.opens(shared(shotFile()))
             InsertFrom.FILE -> file.opens(types) || apps.opens(types.joinToString(" "))
             InsertFrom.PHOTO -> {
                 val kinds = if (ask.video) PickVisualMedia.ImageAndVideo else PickVisualMedia.ImageOnly
@@ -88,7 +91,6 @@ internal class InsertPicker(private val activity: ComponentActivity, private val
         }
         if (opened) return
         openedAt = 0L
-        kept.edit { clear() }
         Toast.makeText(activity, if (ask.from == InsertFrom.CAMERA) tr("No camera app is available.") else NO_PICKER, Toast.LENGTH_LONG).show()
     }
 

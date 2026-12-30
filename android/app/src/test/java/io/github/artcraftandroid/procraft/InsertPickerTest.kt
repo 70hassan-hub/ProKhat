@@ -63,6 +63,16 @@ class InsertPickerTest {
     }
 
     @Test
+    fun oneOfTwoWindowsClosedLeavesTheOtherWhatWasAsked() {
+        val host = Robolectric.buildActivity(Host::class.java).setup().get()
+        host.picker.open(ask(InsertFrom.FILE, private = true))
+        val asked = shadowOf(host).nextStartedActivityForResult
+        host.activityResultRegistry.dispatchResult(asked.requestCode, Activity.RESULT_CANCELED, null)
+        host.activityResultRegistry.dispatchResult(asked.requestCode, Activity.RESULT_OK, Intent().setData(picture))
+        assertEquals(listOf(picture to ask(InsertFrom.FILE, private = true)), host.came.toList())
+    }
+
+    @Test
     fun nothingPickedInsertsNothing() {
         val host = Robolectric.buildActivity(Host::class.java).setup().get()
         host.picker.open(ask(InsertFrom.FILE))

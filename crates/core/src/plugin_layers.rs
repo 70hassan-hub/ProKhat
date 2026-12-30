@@ -55,9 +55,6 @@ use crate::{CanvasSession, PointerKind, Sliders, State, ToolKind};
 /// The most a layer's data may be, and the most its items to draw may take, in bytes.
 pub(crate) const MOST_DATA: usize = 64 << 20;
 const MOST_DRAWN: usize = 96 << 20;
-/// How many of the layers' changes are kept, by the step that made each: more than the canvas
-/// keeps steps.
-const STEPS_KEPT: usize = 256;
 /// How many plugin layers' items are kept as their plugins last gave them to draw.
 const DRAWN_KEPT: usize = 4;
 /// The most samples an item read back may hold, and the most pixels its selection may cover.
@@ -1897,8 +1894,6 @@ impl State {
             self.crop_redo.as_ref().map(|(canvas, ..)| canvas),
         ];
         self.layer_steps.retain(|s| canvases.iter().flatten().any(|canvas| canvas.keeps_step(s.made)));
-        let over = self.layer_steps.len().saturating_sub(STEPS_KEPT);
-        self.layer_steps.drain(..over);
     }
 
     /// `layer`'s `data` in pieces for undo, cut once: what it shares with the data cut last is kept

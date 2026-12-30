@@ -1770,16 +1770,18 @@ private fun EdgeControls(
     if (short <= 0f) return
     val edges = layer.edges(page)
     var apart by remember(layer.id) { mutableStateOf(!layer.type.isSquare && !edges.paired) }
+    // one moved on the canvas meanwhile too: a single slider would put it back in the middle
+    LaunchedEffect(layer.id, edges.paired) { if (!layer.type.isSquare && !edges.paired) apart = true }
     fun set(next: GridEdges) = update(layer.withEdges(next, page))
     val most = short * MARGIN_MOST
     val past = short * BLEED_MOST
     // (a turned grid's are its own sides', before it was turned)
     Text("Margins & bleed · الهوامش والنزف" + if (layer.rotationDeg % 360f != 0f) " (before turning · قبل التدوير)" else "", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
     if (apart) {
-        slider("Left · يسار", edges.left, -past..most, edgeLabel(edges.left)) { set(edges.copy(left = it)) }
-        slider("Right · يمين", edges.right, -past..most, edgeLabel(edges.right)) { set(edges.copy(right = it)) }
-        slider("Top · أعلى", edges.top, -past..most, edgeLabel(edges.top)) { set(edges.copy(top = it)) }
-        slider("Bottom · أسفل", edges.bottom, -past..most, edgeLabel(edges.bottom)) { set(edges.copy(bottom = it)) }
+        slider("Left · يسار", edges.left, -past..most, edgeLabel(edges.left)) { set(edges.copy(left = sideWithin(it, edges.right, page.width))) }
+        slider("Right · يمين", edges.right, -past..most, edgeLabel(edges.right)) { set(edges.copy(right = sideWithin(it, edges.left, page.width))) }
+        slider("Top · أعلى", edges.top, -past..most, edgeLabel(edges.top)) { set(edges.copy(top = sideWithin(it, edges.bottom, page.height))) }
+        slider("Bottom · أسفل", edges.bottom, -past..most, edgeLabel(edges.bottom)) { set(edges.copy(bottom = sideWithin(it, edges.top, page.height))) }
     } else {
         slider("Margin · الهامش", edges.margin, 0f..most, "${edges.margin.roundToInt()} px") { set(GridEdges.all(it)) }
         slider("Bleed past the page · النزف", edges.bleed, 0f..past, "${edges.bleed.roundToInt()} px") { set(GridEdges.all(-it)) }

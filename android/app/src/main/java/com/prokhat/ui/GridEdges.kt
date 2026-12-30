@@ -66,6 +66,14 @@ internal fun StackOverlayLayer.withEdges(edges: GridEdges, page: Size): StackOve
     )
 }
 
+/**
+ * How far in one side [asked] for can go with the side across from it [kept] where it is, on a page
+ * [length] long that way: the grid stays within its sizes, and its middle on the page.
+ */
+internal fun sideWithin(asked: Float, kept: Float, length: Float) = asked
+    .coerceAtMost(min(length * (1 - GRID_LEAST) - kept, kept + .9f * length))
+    .coerceAtLeast(max(length * (1 - GRID_MOST) - kept, kept - .9f * length))
+
 /** Whether any of the grids shown goes past [page]: its bleed is drawn there too. */
 internal fun List<StackOverlayLayer>.bleedsPast(page: Size) = any { layer ->
     val size = layer.sizeOn(page)
