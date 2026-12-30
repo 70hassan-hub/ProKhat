@@ -5704,11 +5704,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * nowhere to be drawn. False, told where it is still open, if it wasn't made.
      */
     private suspend fun awaitCanvas(s: CanvasSession): Boolean {
-        val made = kotlinx.coroutines.withTimeoutOrNull(CANVAS_WAIT_MS) {
+        val made = kotlinx.coroutines.withTimeoutOrNull(INSERT_WAIT_MS) {
             while (session === s && !s.canvasMade()) kotlinx.coroutines.delay(CANVAS_POLL_MS)
             session === s
         }
-        if (made == null) message = tr("This picture can't be opened.")
+        if (made == null) message = STILL_PREPARING
         return made == true
     }
 
@@ -11536,6 +11536,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
         /** How long an animated export opened from the gallery waits for its artwork's canvas (ms). */
         private const val CANVAS_WAIT_MS = 60_000L
+
+        /** How long a picture to insert waits for the canvas (ms): the first start after an update can take minutes. */
+        private const val INSERT_WAIT_MS = 300_000L
 
         /**
          * The import card's pie: the copy in fills this share of it; while the file is read it
