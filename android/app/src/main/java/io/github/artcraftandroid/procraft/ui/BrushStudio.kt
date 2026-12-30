@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
@@ -1314,7 +1315,7 @@ internal fun StudioSlider(
                     val down = awaitFirstDown()
                     val span = if (both) 2f else 1f
                     val travel = (size.width - 2 * KNOB_INSET.toPx()).coerceAtLeast(1f)
-                    // landing on the knob it is the slider's at once; elsewhere the first ten points
+                    // landing on the knob it is the slider's at once; elsewhere the first few points
                     // either way decide, so a finger scrolling the list over a slider leaves it be
                     val t = (if (both) (current + 1f) / 2f else current).coerceIn(0f, 1f)
                     val knob = Offset(KNOB_INSET.toPx() + travel * t, size.height / 2f)
@@ -1333,7 +1334,11 @@ internal fun StudioSlider(
                         }
                         // the list's: it scrolls, the slider as it was
                         if (owner == ListSliderTouch.LIST) break
-                        if (owner == ListSliderTouch.UNDECIDED) continue
+                        if (owner == ListSliderTouch.UNDECIDED) {
+                            // (once the list scrolls with it, it is the list's: taken back, both moved)
+                            if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }) break
+                            continue
+                        }
                         // relative: the knob follows the drag, as far as it travels
                         v = (v + (ev.position.x - last) / travel * span).coerceIn(if (both) -1f else 0f, 1f)
                         last = ev.position.x

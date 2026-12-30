@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1316,10 +1315,11 @@ fun GridOverlayStackPanel(
         color = Color(0xFF1A1C22),
         tonalElevation = 8.dp
     ) {
-        Column(
+        val sliderHeld = remember { mutableStateOf(false) }
+        CompositionLocalProvider(LocalSliderHeld provides sliderHeld) { Column(
             modifier = Modifier
                 .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
+                .steadyScroll(sliderHeld),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1712,7 +1712,7 @@ fun GridOverlayStackPanel(
             FilledTonalButton(onClick = { naming = true }, enabled = layers.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text("Save to My grids  ·  حفظ في شبكاتي")
             }
-        }
+        } }
     }
 }
 
@@ -1803,10 +1803,11 @@ private fun StackSlider(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, color = Color(0xFFD5DAE5))
-            Text(valueLabel, color = Color(0xFF9AA2B4))
+            // (the name gives way: a value that broke in two pushed the sliders down)
+            Text(label, Modifier.weight(1f).padding(end = 8.dp), color = Color(0xFFD5DAE5))
+            Text(valueLabel, color = Color(0xFF9AA2B4), maxLines = 1, softWrap = false)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range, onValueChangeFinished = onLetGo)
+        SteadySlider(value, onChange, range, onValueChangeFinished = onLetGo)
     }
 }
 

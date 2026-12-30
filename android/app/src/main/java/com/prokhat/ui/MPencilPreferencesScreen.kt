@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,11 +47,12 @@ fun MPencilPreferencesScreen(
     onPrefsChange: (MPencilPrefs) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val sliderHeld = remember { mutableStateOf(false) }
+    CompositionLocalProvider(LocalSliderHeld provides sliderHeld) { Column(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF14161B))
-            .verticalScroll(rememberScrollState())
+            .steadyScroll(sliderHeld)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -93,7 +93,7 @@ fun MPencilPreferencesScreen(
                         .background(Color(0xFF12141A))
                 )
 
-                Slider(
+                SteadySlider(
                     value = prefs.pressureGamma,
                     onValueChange = { onPrefsChange(prefs.copy(pressureGamma = it)) },
                     valueRange = 0.40f..2.20f
@@ -154,7 +154,7 @@ fun MPencilPreferencesScreen(
                         Text("Ignore new fingers after pen lift", color = Color.White, fontWeight = FontWeight.Medium)
                         Text("${prefs.palmRejectionMs} ms", color = Color(0xFF8FB8FF))
                     }
-                    Slider(
+                    SteadySlider(
                         value = prefs.palmRejectionMs.toFloat(),
                         onValueChange = { onPrefsChange(prefs.copy(palmRejectionMs = it.roundToLong())) },
                         valueRange = 50f..500f
@@ -185,7 +185,7 @@ fun MPencilPreferencesScreen(
                 )
             }
         }
-    }
+    } }
 }
 
 @Composable

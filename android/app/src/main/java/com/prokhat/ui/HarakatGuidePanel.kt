@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -208,11 +207,12 @@ fun HarakatGuidePanel(
         color = Color(0xFF1A1D26),
         tonalElevation = 8.dp
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val sliderHeld = remember { mutableStateOf(false) }
+        CompositionLocalProvider(LocalSliderHeld provides sliderHeld) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                    .steadyScroll(sliderHeld),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -406,7 +406,7 @@ fun HarakatGuidePanel(
                     Text("Edit as shape · حرّر كشكل", textAlign = TextAlign.Center)
                 }
             }
-        }
+        } }
     }
 }
 
