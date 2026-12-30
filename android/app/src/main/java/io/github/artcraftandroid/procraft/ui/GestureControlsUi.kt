@@ -4,7 +4,6 @@ import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -254,6 +253,8 @@ private fun DelayRow(seconds: Float, enabled: Boolean, onChange: (Float) -> Unit
     val change by rememberUpdatedState(onChange)
     val span = GestureSettings.MAX_DELAY_S - GestureSettings.MIN_DELAY_S
     val fraction = ((seconds - GestureSettings.MIN_DELAY_S) / span).coerceIn(0f, 1f)
+    val now by rememberUpdatedState(fraction)
+    val hold = remember { SliderHold() }
     Row(Modifier.fillMaxWidth().height(50.dp).padding(start = 28.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tr("Delay"), color = Ink, fontSize = 15.sp, modifier = Modifier.width(74.dp))
         Box(
@@ -262,15 +263,13 @@ private fun DelayRow(seconds: Float, enabled: Boolean, onChange: (Float) -> Unit
                     if (!enabled) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(Unit) {
-                            fun at(x: Float) = GestureSettings.MIN_DELAY_S + (x / size.width).coerceIn(0f, 1f) * span
-                            detectTapGestures { change(at(it.x)) }
-                        }.pointerInput(Unit) {
-                            fun at(x: Float) = GestureSettings.MIN_DELAY_S + (x / size.width).coerceIn(0f, 1f) * span
-                            detectHorizontalDragGestures(onDragStart = { change(at(it.x)) }) { c, _ ->
-                                c.consume()
-                                change(at(c.position.x))
-                            }
+                        Modifier.pointerInput(hold) {
+                            slideInList(
+                                hold,
+                                knob = { Offset(now * size.width, size.height / 2f) },
+                                slide = { change(GestureSettings.MIN_DELAY_S + (it / size.width).coerceIn(0f, 1f) * span) },
+                                done = {},
+                            )
                         }
                     },
                 )

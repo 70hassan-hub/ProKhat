@@ -49,6 +49,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import io.github.artcraftandroid.procraft.ui.SliderHold
 
 private const val STACK_PHI = 1.618034f
 
@@ -1315,11 +1316,11 @@ fun GridOverlayStackPanel(
         color = Color(0xFF1A1C22),
         tonalElevation = 8.dp
     ) {
-        val sliderHeld = remember { mutableStateOf(false) }
-        CompositionLocalProvider(LocalSliderHeld provides sliderHeld) { Column(
+        val sliderHold = remember { SliderHold() }
+        CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(
             modifier = Modifier
                 .padding(20.dp)
-                .steadyScroll(sliderHeld),
+                .steadyScroll(sliderHold),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1799,14 +1800,7 @@ private fun StackSlider(
     onChange: (Float) -> Unit
 ) {
     Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // (the name gives way: a value that broke in two pushed the sliders down)
-            Text(label, Modifier.weight(1f).padding(end = 8.dp), color = Color(0xFFD5DAE5))
-            Text(valueLabel, color = Color(0xFF9AA2B4), maxLines = 1, softWrap = false)
-        }
+        SliderName(label, valueLabel)
         SteadySlider(value, onChange, range, onValueChangeFinished = onLetGo)
     }
 }

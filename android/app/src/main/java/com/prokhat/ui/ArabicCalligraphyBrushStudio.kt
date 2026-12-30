@@ -48,6 +48,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import io.github.artcraftandroid.procraft.ui.SliderHold
 
 const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
 
@@ -249,7 +250,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
     val release by rememberUpdatedState(onHold)
     DisposableEffect(Unit) { onDispose { release(null) } }
     val across = rememberScrollState()
-    val sliderHeld = remember { mutableStateOf(false) }
+    val sliderHold = remember { SliderHold() }
     val scope = rememberCoroutineScope()
 
     var showNewSetDialog by remember { mutableStateOf(false) }
@@ -312,7 +313,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
     val padHeight = studioPadHeight(maxHeight - 72.dp)
     Row(
         modifier = Modifier
-            .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth && !sliderHeld.value)
+            .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth && !sliderHold.held)
             .width(room)
             .fillMaxHeight()
             .padding(16.dp),
@@ -595,12 +596,12 @@ internal fun ArabicCalligraphyBrushStudioScreen(
                         .background(Color(0xFF10131C))
                 )
                 Spacer(Modifier.height(14.dp))
-                CompositionLocalProvider(LocalSliderHeld provides sliderHeld) { Column(
+                CompositionLocalProvider(LocalSliderHold provides sliderHold) { Column(
                     modifier = Modifier
                         .testTag("brush settings")
                         .weight(1f)
                         .fillMaxWidth()
-                        .steadyScroll(sliderHeld),
+                        .steadyScroll(sliderHold),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(Modifier.fillMaxWidth()) {
@@ -1053,11 +1054,7 @@ internal fun BrushParamSlider(
     onChange: (Float) -> Unit
 ) {
     Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            // (the name gives way: a value that broke in two pushed the sliders down)
-            Text(label, Modifier.weight(1f).padding(end = 8.dp), color = Color(0xFFD5DAE5))
-            Text(valueText, color = Color(0xFF9AA2B4), maxLines = 1, softWrap = false)
-        }
+        SliderName(label, valueText)
         SteadySlider(value, onChange, range, onValueChangeFinished = onDone)
     }
 }

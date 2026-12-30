@@ -12,8 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -1310,23 +1308,19 @@ private fun PressurePage(vm: CanvasViewModel, onBack: () -> Unit) {
 private fun SlideRow(row: Slide) {
     val change by rememberUpdatedState(row.onChange)
     val done by rememberUpdatedState(row.onDone)
+    val now by rememberUpdatedState(row.fraction.coerceIn(0f, 1f))
+    val hold = remember { SliderHold() }
     Box(
         Modifier.fillMaxWidth().height(row.tall)
-            .pointerInput(Unit) {
+            .pointerInput(hold) {
                 val inset = 16.dp.toPx()
-                fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
-                detectTapGestures {
-                    change(at(it.x))
-                    done()
-                }
-            }
-            .pointerInput(Unit) {
-                val inset = 16.dp.toPx()
-                fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
-                detectHorizontalDragGestures(onDragStart = { change(at(it.x)) }, onDragEnd = { done() }, onDragCancel = { done() }) { c, _ ->
-                    c.consume()
-                    change(at(c.position.x))
-                }
+                fun travel() = size.width - 2f * inset
+                slideInList(
+                    hold,
+                    knob = { Offset(inset + travel() * now, size.height - 17.5.dp.toPx()) },
+                    slide = { change(((it - inset) / travel()).coerceIn(0f, 1f)) },
+                    done = { done() },
+                )
             }
             .drawBehind {
                 val inset = 16.dp.toPx()

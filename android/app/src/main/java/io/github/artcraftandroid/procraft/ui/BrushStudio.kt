@@ -1312,7 +1312,8 @@ internal fun StudioSlider(
             Modifier.fillMaxWidth().height(20.dp).padding(start = 10.dp, end = 10.5.dp).pointerInput(both, enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown()
+                    // (a list still gliding takes the touch that stops it; the knob is held all the same)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val span = if (both) 2f else 1f
                     val travel = (size.width - 2 * KNOB_INSET.toPx()).coerceAtLeast(1f)
                     // landing on the knob it is the slider's at once; elsewhere the first few points
@@ -1322,7 +1323,7 @@ internal fun StudioSlider(
                     val pen = down.type == PointerType.Stylus || down.type == PointerType.Eraser
                     val fromKnob = (down.position - knob).getDistance().toDp().value
                     var owner = listSliderTouch(fromKnob, pen, 0f, 0f)
-                    if (owner == ListSliderTouch.SLIDER) down.consume()
+                    if (owner == ListSliderTouch.SLIDER) down.consume() else if (down.isConsumed) return@awaitEachGesture
                     var last = down.position.x
                     var v = current
                     while (true) {
