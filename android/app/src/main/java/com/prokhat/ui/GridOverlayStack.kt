@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,6 +22,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipRect
+import io.github.artcraftandroid.procraft.ui.Pc
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -42,6 +44,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -416,13 +419,9 @@ fun serializeStackToRustJson(
     canvasH: Float
 ): String {
     val arr = JSONArray()
-    val minDim = min(canvasW, canvasH)
 
     for (layer in layers) {
-        val isSquare = layer.type == GridOverlayType.CONSTRUCTION_PLATE || layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
-            layer.type == GridOverlayType.ICON_KEYLINES
-        val wPx = if (isSquare) minDim * layer.widthFraction else canvasW * layer.widthFraction
-        val hPx = if (isSquare) minDim * layer.widthFraction else canvasH * layer.heightFraction
+        val (wPx, hPx) = layer.sizeOn(Size(canvasW, canvasH))
 
         val tf = JSONObject().apply {
             put("center_x", canvasW * layer.centerXFraction)
@@ -604,8 +603,8 @@ fun MultiGridCanvasOverlay(
                     activeEditable.copy(
                         centerXFraction = (activeEditable.centerXFraction + pan.x / w).coerceIn(0.05f, 0.95f),
                         centerYFraction = (activeEditable.centerYFraction + pan.y / h).coerceIn(0.05f, 0.95f),
-                        widthFraction = (activeEditable.widthFraction * zoom).coerceIn(0.15f, 1.50f),
-                        heightFraction = (activeEditable.heightFraction * zoom).coerceIn(0.15f, 1.50f),
+                        widthFraction = (activeEditable.widthFraction * zoom).coerceIn(GRID_LEAST, GRID_MOST),
+                        heightFraction = (activeEditable.heightFraction * zoom).coerceIn(GRID_LEAST, GRID_MOST),
                         rotationDeg = (activeEditable.rotationDeg + rotation) % 360f
                     )
                 )
@@ -620,23 +619,24 @@ fun MultiGridCanvasOverlay(
         modifier
     }
 
-    val shown = remember(layers, paper) {
-        layers.filter { it.visible }.map { it.copy(lineColor = seenOn(it.lineColor, paper)) }
-    }
+    val drawn = layers.filter { it.visible }
+    fun seen(on: Color) = drawn.map { it.copy(lineColor = seenOn(it.lineColor, on)) }
+    val shown = remember(layers, paper) { seen(paper) }
+    val outside = remember(layers) { seen(Pc.Surround) }
     val plates = if (layers.any { it.type == GridOverlayType.CONSTRUCTION_PLATE }) rememberPlates() else emptyMap()
     Canvas(modifier = interactiveMod.fillMaxSize()) {
-        for (layer in shown) drawOverlayLayer(layer, plates[layer.plateId])
+        // a bleed's lines are seen on what is round the page, those in it on the paper
+        clipRect { for (layer in shown) drawOverlayLayer(layer, plates[layer.plateId]) }
+        if (layers.bleedsPast(size)) clipRect(clipOp = ClipOp.Difference) {
+            for (layer in outside) drawOverlayLayer(layer, plates[layer.plateId])
+        }
     }
 }
 
 internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPlate?) {
     val cx = size.width * layer.centerXFraction
     val cy = size.height * layer.centerYFraction
-    val minDim = min(size.width, size.height)
-    val isSquare = layer.type == GridOverlayType.CONSTRUCTION_PLATE || layer.type == GridOverlayType.LOGO_CONSTRUCTION ||
-        layer.type == GridOverlayType.ICON_KEYLINES
-    val w = if (isSquare) minDim * layer.widthFraction else size.width * layer.widthFraction
-    val h = if (isSquare) minDim * layer.widthFraction else size.height * layer.heightFraction
+    val (w, h) = layer.sizeOn(size)
     val hw = w * 0.5f
     val hh = h * 0.5f
 
@@ -691,8 +691,8 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
             GridOverlayType.MODULAR -> {
                 val cols = layer.modularColumns.coerceIn(1, 32)
                 val rows = layer.modularRows.coerceIn(1, 32)
-                val mx = layer.modularMarginX.coerceIn(0f, hw * 0.45f)
-                val my = layer.modularMarginY.coerceIn(0f, hh * 0.45f)
+                val mx = layer.modularMarginX.coerceIn(0f, hw * 0.84f)
+                val my = layer.modularMarginY.coerceIn(0f, hh * 0.84f)
                 val innerW = (w - 2f * mx).coerceAtLeast(1f)
                 val innerH = (h - 2f * my).coerceAtLeast(1f)
                 val gx = layer.modularGutterX.coerceIn(0f, innerW / (cols * 2f))
@@ -1138,7 +1138,7 @@ internal fun DrawScope.drawOverlayLayer(layer: StackOverlayLayer, plate: GridPla
 
             GridOverlayType.CALLIGRAPHY_LAWHA -> {
                 val minEdge = min(w, h)
-                val margin = minEdge * layer.lawhaMarginRatio.coerceIn(0.05f, 0.28f)
+                val margin = minEdge * layer.lawhaMarginRatio.coerceIn(0f, MARGIN_MOST)
                 val gap = layer.lawhaJadwalGapPx.coerceIn(4f, 64f)
 
                 drawRect(mainCol, Offset(-hw, -hh), Size(w, h), style = Stroke(width = sw))
@@ -1276,6 +1276,8 @@ fun GridOverlayStackPanel(
     onRedo: () -> Unit,
     /** What is being dragged: its changes are one step for Undo. None once let go. */
     onHold: (Any?) -> Unit,
+    /** The canvas's size, px. */
+    page: Size,
     modifier: Modifier = Modifier
 ) {
     var browsing by remember { mutableStateOf(false) }
@@ -1316,7 +1318,7 @@ fun GridOverlayStackPanel(
         Column(
             modifier = Modifier
                 .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
+                .steadyScroll(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1474,10 +1476,12 @@ fun GridOverlayStackPanel(
                         LabeledSlider("Rows", cur.modularRows.toFloat(), 2f..24f, "${cur.modularRows}") {
                             updateLayer(cur.copy(modularRows = it.roundToInt()))
                         }
-                        LabeledSlider("Gutter", cur.modularGutterX, 0f..96f, "${cur.modularGutterX.roundToInt()} px") {
+                        // (as wide as the page asks: 160 px was next to nothing on a large one)
+                        val short = min(cur.sizeOn(page).width, cur.sizeOn(page).height)
+                        LabeledSlider("Gutter", cur.modularGutterX, 0f..max(96f, short * .1f), "${cur.modularGutterX.roundToInt()} px") {
                             updateLayer(cur.copy(modularGutterX = it, modularGutterY = it))
                         }
-                        LabeledSlider("Margin", cur.modularMarginX, 0f..160f, "${cur.modularMarginX.roundToInt()} px") {
+                        LabeledSlider("Inner margin · الهامش الداخلي", cur.modularMarginX, 0f..max(160f, short * MARGIN_MOST), "${cur.modularMarginX.roundToInt()} px") {
                             updateLayer(cur.copy(modularMarginX = it, modularMarginY = it))
                         }
                     }
@@ -1631,7 +1635,7 @@ fun GridOverlayStackPanel(
                         StackToggle("Repeat Mashq Rows", cur.harakatRepeatRows) { updateLayer(cur.copy(harakatRepeatRows = it)) }
                     }
                     GridOverlayType.CALLIGRAPHY_LAWHA -> {
-                        LabeledSlider("Outer Margin Ratio", cur.lawhaMarginRatio, 0.05f..0.28f, "${(cur.lawhaMarginRatio * 100).roundToInt()}%") {
+                        LabeledSlider("Outer Margin Ratio", cur.lawhaMarginRatio, 0f..MARGIN_MOST, "${(cur.lawhaMarginRatio * 100).roundToInt()}%") {
                             updateLayer(cur.copy(lawhaMarginRatio = it))
                         }
                         LabeledSlider("Double Jadwal Gap", cur.lawhaJadwalGapPx, 4f..48f, "${cur.lawhaJadwalGapPx.roundToInt()} px") {
@@ -1649,6 +1653,10 @@ fun GridOverlayStackPanel(
                             updateLayer(cur.copy(lawhaCornerTicks = it))
                         }
                     }
+                }
+
+                EdgeControls(cur, page, ::updateLayer) { label, value, range, shown, onChange ->
+                    LabeledSlider(label, value, range, shown, onChange)
                 }
 
                 StackToggle("Magnetic Stroke Snap", cur.snapEnabled) {
@@ -1749,6 +1757,37 @@ private fun SaveGridsDialog(taken: List<String>, close: () -> Unit, save: (Strin
     )
 }
 
+/** The [layer]'s margins on the [page], and its bleed past it: all sides alike, or each on its own. */
+@Composable
+private fun EdgeControls(
+    layer: StackOverlayLayer,
+    page: Size,
+    update: (StackOverlayLayer) -> Unit,
+    slider: @Composable (String, Float, ClosedFloatingPointRange<Float>, String, (Float) -> Unit) -> Unit
+) {
+    val short = min(page.width, page.height)
+    if (short <= 0f) return
+    val edges = layer.edges(page)
+    var apart by remember(layer.id) { mutableStateOf(!layer.type.isSquare && !edges.paired) }
+    // one moved on the canvas meanwhile too: a single slider would put it back in the middle
+    LaunchedEffect(layer.id, edges.paired) { if (!layer.type.isSquare && !edges.paired) apart = true }
+    fun set(next: GridEdges) = update(layer.withEdges(next, page))
+    val most = short * MARGIN_MOST
+    val past = short * BLEED_MOST
+    // (a turned grid's are its own sides', before it was turned)
+    Text("Margins & bleed · الهوامش والنزف" + if (layer.rotationDeg % 360f != 0f) " (before turning · قبل التدوير)" else "", color = Color(0xFFDF8856), fontWeight = FontWeight.SemiBold)
+    if (apart) {
+        slider("Left · يسار", edges.left, -past..most, edgeLabel(edges.left)) { set(edges.copy(left = sideWithin(it, edges.right, page.width))) }
+        slider("Right · يمين", edges.right, -past..most, edgeLabel(edges.right)) { set(edges.copy(right = sideWithin(it, edges.left, page.width))) }
+        slider("Top · أعلى", edges.top, -past..most, edgeLabel(edges.top)) { set(edges.copy(top = sideWithin(it, edges.bottom, page.height))) }
+        slider("Bottom · أسفل", edges.bottom, -past..most, edgeLabel(edges.bottom)) { set(edges.copy(bottom = sideWithin(it, edges.top, page.height))) }
+    } else {
+        slider("Margin · الهامش", edges.margin, 0f..most, "${edges.margin.roundToInt()} px") { set(GridEdges.all(it)) }
+        slider("Bleed past the page · النزف", edges.bleed, 0f..past, "${edges.bleed.roundToInt()} px") { set(GridEdges.all(-it)) }
+    }
+    if (!layer.type.isSquare) StackToggle("Each side on its own · كل جهة على حدة", apart) { apart = it }
+}
+
 @Composable
 private fun StackSlider(
     label: String,
@@ -1759,14 +1798,8 @@ private fun StackSlider(
     onChange: (Float) -> Unit
 ) {
     Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, color = Color(0xFFD5DAE5))
-            Text(valueLabel, color = Color(0xFF9AA2B4))
-        }
-        Slider(value = value, onValueChange = onChange, valueRange = range, onValueChangeFinished = onLetGo)
+        SliderName(label, valueLabel)
+        SteadySlider(value, onChange, range, onValueChangeFinished = onLetGo)
     }
 }
 

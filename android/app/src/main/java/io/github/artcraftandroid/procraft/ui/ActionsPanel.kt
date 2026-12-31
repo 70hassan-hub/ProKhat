@@ -1,6 +1,7 @@
 package io.github.artcraftandroid.procraft.ui
 
 import io.github.artcraftandroid.procraft.InterfaceSwitch
+import io.github.artcraftandroid.procraft.InsertFrom
 import io.github.artcraftandroid.procraft.launchOrTell
 import io.github.artcraftandroid.procraft.tr
 import android.content.Context
@@ -11,8 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -208,47 +207,17 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
             vm.exportPlugin(e)?.let { offerToShare(vm, context, listOf(it), e.mime) }
         }
     }
-    // whether the picture being picked or taken goes on a private layer
-    var privately by remember { mutableStateOf(false) }
-    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { vm.insertPicture(it, privately) }
-    }
-    val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { vm.insertPicture(it, privately) }
-    }
-    // the camera writes its picture to a file of ours, which goes in like a photo
-    val photo = remember {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        FileProvider.getUriForFile(context, context.packageName + ".files", File(dir, "camera.jpg"))
-    }
-    val takePhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { taken ->
-        if (taken) vm.insertPicture(photo, privately)
-    }
-    fun file(private: Boolean) {
-        privately = private
-        // a video's frames come in too
-        pickFile.launchOrTell(arrayOf("image/*", "video/*"), context)
-    }
-    fun photoFrom(private: Boolean) {
-        privately = private
-        pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo), context)
-    }
-    fun camera(private: Boolean) {
-        privately = private
-        runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") }
-    }
+    fun insert(from: InsertFrom, private: Boolean = false) = vm.askInsert(from, private)
     val model = vm.modelOpen
     val tabs = if (model) ModelTabs else Tabs
-    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { pickFile.launchOrTell(arrayOf("image/*"), context) },
-        pickPhoto = { pickPhoto.launchOrTell(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly), context) },
-        takePhoto = { runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") } },
+    val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { insert(InsertFrom.FILE) }, pickPhoto = { insert(InsertFrom.PHOTO) }, takePhoto = { insert(InsertFrom.CAMERA) },
     ) else when (shownTab) {
         0 -> listOf(
             // swiped to the left, the first three and Paste put what they bring on a private layer
             listOf(
-                Act(tr("Insert a file"), private = tr("Insert a private file"), onPrivate = { file(true) }) { file(false) },
-                Act(tr("Insert a photo"), private = tr("Insert a private photo"), onPrivate = { photoFrom(true) }) { photoFrom(false) },
-                Act(tr("Take a photo"), private = tr("Take a private photo"), onPrivate = { camera(true) }) { camera(false) },
+                Act(tr("Insert a file"), private = tr("Insert a private file"), onPrivate = { insert(InsertFrom.FILE, true) }) { insert(InsertFrom.FILE) },
+                Act(tr("Insert a photo"), private = tr("Insert a private photo"), onPrivate = { insert(InsertFrom.PHOTO, true) }) { insert(InsertFrom.PHOTO) },
+                Act(tr("Take a photo"), private = tr("Take a private photo"), onPrivate = { insert(InsertFrom.CAMERA, true) }) { insert(InsertFrom.CAMERA) },
                 Act(tr("Add text")) { vm.addText() },
             ),
             // Paste is grey until something has been cut or copied
@@ -983,7 +952,8 @@ fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
                     when (row) {
                         is PanelRow.Text -> Text(row.text, color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
-                        is PanelRow.Slider -> PanelSliderRow(row) { vm.touchPluginPanel(i, it) }
+                        // (let go as the plugin changes the panel, the row here may be another)
+                        is PanelRow.Slider -> PanelSliderRow(row) { if (vm.pluginPanel?.rows?.getOrNull(i) == row) vm.touchPluginPanel(i, it) }
                         is PanelRow.Switch -> ActionRowView(Toggle(row.label, row.on) { vm.touchPluginPanel(i, if (it) 1f else 0f) })
                         is PanelRow.Choice -> PanelChoiceRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Button -> PluginActionRow(row.label) { vm.touchPluginPanel(i, 1f) }
@@ -1339,23 +1309,19 @@ private fun PressurePage(vm: CanvasViewModel, onBack: () -> Unit) {
 private fun SlideRow(row: Slide) {
     val change by rememberUpdatedState(row.onChange)
     val done by rememberUpdatedState(row.onDone)
+    val now by rememberUpdatedState(row.fraction.coerceIn(0f, 1f))
+    val hold = LocalSliderHold.current
     Box(
         Modifier.fillMaxWidth().height(row.tall)
-            .pointerInput(Unit) {
+            .pointerInput(hold) {
                 val inset = 16.dp.toPx()
-                fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
-                detectTapGestures {
-                    change(at(it.x))
-                    done()
-                }
-            }
-            .pointerInput(Unit) {
-                val inset = 16.dp.toPx()
-                fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
-                detectHorizontalDragGestures(onDragStart = { change(at(it.x)) }, onDragEnd = { done() }, onDragCancel = { done() }) { c, _ ->
-                    c.consume()
-                    change(at(c.position.x))
-                }
+                fun travel() = size.width - 2f * inset
+                slideInList(
+                    hold,
+                    knob = { Offset(inset + travel() * now, size.height - 17.5.dp.toPx()) },
+                    slide = { change(((it - inset) / travel()).coerceIn(0f, 1f)) },
+                    done = { done() },
+                )
             }
             .drawBehind {
                 val inset = 16.dp.toPx()

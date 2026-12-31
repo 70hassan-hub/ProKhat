@@ -180,7 +180,7 @@ pub enum OverlayKind {
     /// Classical Arabic Calligraphy Lawha (لوحة) Frame & Composition Guide:
     /// Outer margin ratio, double-line Jadwal (جدول) border, corner Tarsim marks, and centered Shamsa medallion.
     CalligraphyLawha {
-        /// Outer margin as a fraction of the shorter edge (0.05..=0.25, default 0.12).
+        /// Outer margin as a fraction of the shorter edge (0..=0.42, default 0.12).
         outer_margin_ratio: f32,
         /// Spacing between outer and inner double Jadwal border lines in pixels.
         jadwal_gap_px: f32,
@@ -857,8 +857,8 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
         } => {
             let cols = (*columns).clamp(1, 32);
             let rows = (*rows).clamp(1, 32);
-            let mx = margin_x_px.clamp(0.0, hw * 0.45);
-            let my = margin_y_px.clamp(0.0, hh * 0.45);
+            let mx = margin_x_px.clamp(0.0, hw * 0.84);
+            let my = margin_y_px.clamp(0.0, hh * 0.84);
             let inner_w = (w - 2.0 * mx).max(1.0);
             let inner_h = (h - 2.0 * my).max(1.0);
             let gx = gutter_x_px.clamp(0.0, inner_w / (cols as f32 * 2.0));
@@ -1498,7 +1498,7 @@ pub fn generate_layer_geometry(layer: &OverlayLayer) -> OverlayGeometry {
             show_corner_ticks,
         } => {
             let min_edge = w.min(h);
-            let margin = min_edge * outer_margin_ratio.clamp(0.05, 0.28);
+            let margin = min_edge * outer_margin_ratio.clamp(0.0, 0.42);
             let gap = jadwal_gap_px.clamp(4.0, 64.0);
 
             // Outer sheet edge
@@ -1648,12 +1648,37 @@ fn snap_single_layer(layer: &OverlayLayer, x: f32, y: f32) -> (f32, f32) {
 /// The Modulor's blue series, as `GridOverlayStack.kt` draws it.
 const MODULOR_BLUE: &str = "#5FA8FF";
 
-/// Exports all visible layers in the overlay stack into a single multi-group SVG file.
+/// How far the shown grids with a bleed reach past the page, whole px (none has one: 0).
+fn bleed_past(stack: &OverlayStack, canvas_w: u32, canvas_h: u32) -> u32 {
+    let (w, h) = (canvas_w as f32, canvas_h as f32);
+    let past = |tf: &OverlayTransform, half_w: f32, half_h: f32| {
+        ((tf.center_x - w / 2.0).abs() + half_w - w / 2.0).max((tf.center_y - h / 2.0).abs() + half_h - h / 2.0)
+    };
+    let shown = || stack.layers.iter().filter(|l| l.visible).map(|l| &l.transform);
+    // (a grid past the page only for being turned has none: it ends at the page, as on the canvas)
+    if !shown().any(|tf| past(tf, tf.width_px / 2.0, tf.height_px / 2.0) > 0.5) {
+        return 0;
+    }
+    shown()
+        .map(|tf| {
+            let (sin, cos) = tf.rotation_deg.to_radians().sin_cos();
+            let (half_w, half_h) = (tf.width_px / 2.0, tf.height_px / 2.0);
+            past(tf, half_w * cos.abs() + half_h * sin.abs(), half_w * sin.abs() + half_h * cos.abs())
+        })
+        .fold(0.0, f32::max)
+        .ceil() as u32
+}
+
+/// Exports all visible layers in the overlay stack into a single multi-group SVG file: the page,
+/// and round it the grids' bleed where one has any (the page's corner stays at 0, 0).
 pub fn export_stack_svg(stack: &OverlayStack, canvas_w: u32, canvas_h: u32) -> String {
     let mut svg = String::with_capacity(8192);
+    let past = bleed_past(stack, canvas_w, canvas_h);
+    let (wide, high) = (canvas_w + 2 * past, canvas_h + 2 * past);
+    let corner = -i64::from(past);
     svg.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{canvas_w}\" height=\"{canvas_h}\" viewBox=\"0 0 {canvas_w} {canvas_h}\">\n\
+<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{wide}\" height=\"{high}\" viewBox=\"{corner} {corner} {wide} {high}\">\n\
   <title>ProKhat Multi-Overlay Grid Stack ({} layers)</title>\n",
         stack.layers.iter().filter(|l| l.visible).count()
     ));
@@ -2276,6 +2301,22 @@ mod tests {
                 + g.polylines.len();
             assert!(total > 0, "overlay index {i} generated empty geometry");
         }
+    }
+
+    #[test]
+    fn a_bleed_is_inside_the_exported_picture() {
+        let sized = |w: f32, h: f32, rotation_deg: f32| {
+            let mut layer = OverlayStack::built_in_presets(1000.0, 800.0).remove(0).stack.layers.remove(0);
+            layer.transform = OverlayTransform { center_x: 500., center_y: 400., width_px: w, height_px: h, rotation_deg };
+            let stack = OverlayStack { layers: vec![layer] };
+            let svg = export_stack_svg(&stack, 1000, 800);
+            svg.split_once("viewBox=\"").unwrap().1.split_once('"').unwrap().0.to_owned()
+        };
+        assert_eq!(sized(900., 700., 0.), "0 0 1000 800");
+        // (turned past the page, as before)
+        assert_eq!(sized(1000., 800., 45.), "0 0 1000 800");
+        assert_eq!(sized(1200., 1000., 0.), "-100 -100 1200 1000");
+        assert_eq!(sized(1200., 1000., 90.), "-200 -200 1400 1200");
     }
 
     #[test]

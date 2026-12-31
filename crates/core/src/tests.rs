@@ -27744,6 +27744,7 @@ fn artworks_opened_and_closed_one_after_another_leave_nothing_behind() {
 #[test]
 fn a_vector_layer_keeps_its_data_for_undo_once_and_only_while_the_canvas_keeps_the_steps() {
     let Some((s, _plugins, dir)) = vector_session(120, "steps") else { return };
+    s.shared.lock().canvas.as_mut().unwrap().keep_steps(100);
     let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
     s.set_brush_size(0.05);
     for k in 0..110u16 {
@@ -27768,6 +27769,23 @@ fn a_vector_layer_keeps_its_data_for_undo_once_and_only_while_the_canvas_keeps_t
     assert_eq!(vector_items(&s, vector).len(), 109);
     s.redo();
     assert_eq!(vector_items(&s, vector).len(), 110);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Undone as far as the canvas goes back, a vector layer's data goes back with its pixels.
+#[test]
+fn a_vector_layer_undone_all_the_way_holds_nothing() {
+    let Some((s, _plugins, dir)) = vector_session(64, "all-the-way") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.05);
+    for k in 0..300u16 {
+        stroke_across(&s, 2.0 + f32::from(k % 60), 10.0, 50.0);
+    }
+    assert_eq!(vector_items(&s, vector).len(), 300);
+    for _ in 0..300 {
+        s.undo();
+    }
+    assert_eq!(vector_items(&s, vector).len(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

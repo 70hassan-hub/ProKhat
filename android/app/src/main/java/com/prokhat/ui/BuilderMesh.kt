@@ -8,6 +8,8 @@ import kotlin.math.*
 internal data class Vertex(val x: Float, val y: Float)
 internal data class ShapeLayer(val color: Int, val cells: Set<Int> = emptySet(),
                                val visible: Boolean = true, val symmetry: Int = 1)
+/** What a region takes in a set of them, about. */
+internal const val CELL_BYTES = 48L
 internal enum class Combine { ADD, SUBTRACT, INTERSECT, XOR;
     fun apply(a: Set<Int>, b: Set<Int>): Set<Int> = when (this) {
         ADD -> a + b
@@ -19,6 +21,8 @@ internal enum class Combine { ADD, SUBTRACT, INTERSECT, XOR;
 
 internal class BuilderMesh(val points: List<Vertex>, val edges: List<IntArray>,
                            val faces: List<List<IntArray>>) {
+    /** The memory it takes, about. */
+    val bytes = points.size * 24L + edges.size * 28L + faces.sumOf { rings -> rings.sumOf { it.size * 4L + 24 } }
     private val bounds = faces.map { rings ->
         val ids = rings.first()
         floatArrayOf(ids.minOf { points[it].x }, ids.minOf { points[it].y },

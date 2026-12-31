@@ -12,6 +12,10 @@ use super::{
     start_reading_part,
 };
 
+/// The steps saved with the artwork, of those to undo and of those to redo: the nearest. Every
+/// save writes them, and a session's hundreds would make each one slow.
+const SAVED_STEPS: usize = 100;
+
 enum PendingPixels {
     Packed(file::Pixels),
     Coverage(Vec<u8>),
@@ -155,8 +159,12 @@ impl Canvas {
                 .collect::<Result<_, GpuError>>()
         };
 
-        let undo = steps(&self.undo)?;
-        let redo = steps(&self.redo)?;
+        // (each stack's nearest step is its last)
+        fn nearest(stack: &[Step]) -> &[Step] {
+            stack.get(stack.len().saturating_sub(SAVED_STEPS)..).unwrap_or_default()
+        }
+        let undo = steps(nearest(&self.undo))?;
+        let redo = steps(nearest(&self.redo))?;
         let stores: Vec<_> = self
             .stores()
             .into_iter()

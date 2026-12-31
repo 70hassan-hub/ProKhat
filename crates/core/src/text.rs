@@ -178,9 +178,9 @@ impl From<TextInfo> for LayerText {
     }
 }
 
-/// How many finished text edits are remembered for undo and redo to edit again, and how many
-/// width changes inside an edit.
-const TEXT_STEPS_KEPT: usize = 256;
+/// How many finished text edits are remembered for undo and redo to edit again (more than the
+/// canvas keeps steps), and how many width changes inside an edit.
+const TEXT_STEPS_KEPT: usize = 512;
 
 /// A side of the text box, whose dot is dragged to change its width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

@@ -72,6 +72,10 @@ class MainActivity : ComponentActivity() {
         runCatching { pluginFilePicker.launch(types) }.onFailure { AppLog.e("ProCraft", "opening the file picker for a plugin", it) }.isSuccess
     }
 
+    /** Actions' Insert a file, Insert a photo and Take a photo, kept with the activity as the brush files' picker is. */
+    private val insertPicker = InsertPicker(this) { uri, ask -> vm.insertAsked(uri, ask) }
+    private val insertOpener: (InsertAsk) -> Unit = insertPicker::open
+
     /** This start went on to the phone interface: nothing of the full one's was made, nor is let go. */
     private var handedOn = false
 
@@ -129,6 +133,7 @@ class MainActivity : ComponentActivity() {
         // a colour dragged down from the top bar puts back the bars the drag showed
         vm.hideSystemBars = barsHider
         vm.pickBrushFile = brushPickerOpener
+        vm.insertPicker = insertOpener
         vm.openPluginFolderPicker = pluginFolderOpener
         vm.pluginFiles.opener = pluginFileOpener
         vm.switchToPhone = phoneSwitcher
@@ -151,7 +156,9 @@ class MainActivity : ComponentActivity() {
                 window.colorMode = if (wide) android.content.pm.ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT else android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
             }
         }
-        importOpened(intent)
+        // what this was started with is done once: started again after the system ended it, the same
+        // file or artwork isn't opened once more, over what was picked meanwhile
+        if (savedInstanceState == null) importOpened(intent)
         // an artwork the phone interface had open as it switched here
         if (savedInstanceState == null) openHandedOver(intent)
     }
@@ -385,6 +392,7 @@ class MainActivity : ComponentActivity() {
         if (vm.switchToPhone === phoneSwitcher) vm.switchToPhone = null
         if (vm.hideSystemBars === barsHider) vm.hideSystemBars = null
         if (vm.pickBrushFile === brushPickerOpener) vm.pickBrushFile = null
+        if (vm.insertPicker === insertOpener) vm.insertPicker = null
         if (vm.openPluginFolderPicker === pluginFolderOpener) vm.openPluginFolderPicker = null
         if (vm.pluginFiles.opener === pluginFileOpener) vm.pluginFiles.opener = null
         super.onDestroy()

@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,6 +48,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import io.github.artcraftandroid.procraft.ui.LocalSliderHold
 
 const val FACTORY_ARABIC_SET_ID = "factory_arabic_calligraphy"
 
@@ -250,6 +250,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
     val release by rememberUpdatedState(onHold)
     DisposableEffect(Unit) { onDispose { release(null) } }
     val across = rememberScrollState()
+    val sliderHold = LocalSliderHold.current
     val scope = rememberCoroutineScope()
 
     var showNewSetDialog by remember { mutableStateOf(false) }
@@ -312,7 +313,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
     val padHeight = studioPadHeight(maxHeight - 72.dp)
     Row(
         modifier = Modifier
-            .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth)
+            .horizontalScroll(across, enabled = maxWidth < StudioLeastWidth && !sliderHold.held)
             .width(room)
             .fillMaxHeight()
             .padding(16.dp),
@@ -600,7 +601,7 @@ internal fun ArabicCalligraphyBrushStudioScreen(
                         .testTag("brush settings")
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .steadyScroll(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(Modifier.fillMaxWidth()) {
@@ -629,7 +630,8 @@ internal fun ArabicCalligraphyBrushStudioScreen(
                                 onClick = { resetSingleDefaultBrush(editingBrush) },
                                 enabled = modified
                             ) {
-                                Text(if (modified) "Reset Default" else "Factory Default")
+                                // (the same words either way: a shorter name moved what is under it)
+                                Text("Reset Default")
                             }
                         }
                     }
@@ -1052,10 +1054,7 @@ internal fun BrushParamSlider(
     onChange: (Float) -> Unit
 ) {
     Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = Color(0xFFD5DAE5))
-            Text(valueText, color = Color(0xFF9AA2B4))
-        }
-        Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, valueRange = range)
+        SliderName(label, valueText)
+        SteadySlider(value, onChange, range, onValueChangeFinished = onDone)
     }
 }

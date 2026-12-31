@@ -475,7 +475,7 @@ fn saved_history_that_cant_be_used_leaves_the_art_opening() {
 }
 
 #[test]
-fn saved_history_keeps_the_undo_limit_and_stays_out_of_the_artwork_file() {
+fn saved_history_keeps_its_nearest_steps_and_stays_out_of_the_artwork_file() {
     let Some(gpu) = gpu() else { return };
     let dir = folder("history-limit");
     let (w, h) = (64, 48);
@@ -485,6 +485,12 @@ fn saved_history_keeps_the_undo_limit_and_stays_out_of_the_artwork_file() {
         assert!(s.set_layer_visible(ids[0], i % 2 == 1));
     }
     s.save(text(&dir)).unwrap();
+    // while it is open every one of them can be undone
+    let mut undone = 0;
+    while s.undo().is_some() {
+        undone += 1;
+    }
+    assert_eq!(undone, 130);
     drop(s);
     let doc = std::fs::metadata(dir.join("artwork.json")).unwrap().len();
     let history = std::fs::metadata(dir.join(crate::project::history_file::FILE)).unwrap().len();
@@ -500,7 +506,7 @@ fn saved_history_keeps_the_undo_limit_and_stays_out_of_the_artwork_file() {
     while s.undo().is_some() {
         undone += 1;
     }
-    // (the canvas keeps 100 steps)
+    // (100 of them are saved)
     assert_eq!(undone, 100);
     drop(s);
     std::fs::remove_dir_all(&dir).unwrap();
